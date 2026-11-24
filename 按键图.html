@@ -1,0 +1,629 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>手柄桌面 · 星穹按键指南</title>
+<style>
+  :root {
+    --bg-deep: #0d1120;
+    --bg-card: rgba(20, 26, 48, 0.85);
+    --bg-card-strong: rgba(25, 33, 60, 0.92);
+    --bg-pill: rgba(15, 20, 38, 0.9);
+    --sakura: #ff84ba;
+    --sakura-soft: #ffaed4;
+    --cyan: #6ee7ff;
+    --violet: #a78bfa;
+    --mint: #5ef2d6;
+    --amber: #ffcc70;
+    --text-primary: #f5f7ff;
+    --text-secondary: #b8c6e8;
+    --text-muted: #7f90bc;
+    --border-subtle: rgba(152, 178, 255, 0.24);
+    --border-bright: rgba(255, 132, 186, 0.52);
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background-color: var(--bg-deep);
+    color: var(--text-primary);
+    font: 15px/1.62 "Microsoft YaHei UI", "PingFang SC", "Segoe UI", sans-serif;
+    min-height: 100vh;
+  }
+  body {
+    background-image:
+      radial-gradient(circle at 12% 10%, rgba(255, 132, 186, 0.16), transparent 36%),
+      radial-gradient(circle at 88% 12%, rgba(110, 231, 255, 0.15), transparent 38%),
+      radial-gradient(circle at 52% 92%, rgba(167, 139, 250, 0.14), transparent 44%),
+      linear-gradient(180deg, #0d1120 0%, #10162c 55%, #0b0f1e 100%);
+    background-attachment: fixed;
+  }
+  main {
+    max-width: 1000px;
+    margin: 0 auto;
+    padding: 28px 30px 40px;
+  }
+
+  /* Hero Header */
+  .hero {
+    position: relative;
+    background: linear-gradient(135deg, rgba(24, 28, 56, 0.92), rgba(33, 25, 62, 0.88) 55%, rgba(20, 36, 62, 0.9));
+    border: 1px solid var(--border-subtle);
+    border-radius: 18px;
+    padding: 22px 26px 20px;
+    margin-bottom: 22px;
+    overflow: hidden;
+    box-shadow: 0 14px 36px rgba(4, 7, 18, 0.45);
+  }
+  .hero::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 2px;
+    background: linear-gradient(90deg, var(--sakura), var(--violet), var(--cyan));
+  }
+  .hero-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    letter-spacing: 0.08em;
+    color: var(--cyan);
+    background: rgba(110, 231, 255, 0.1);
+    border: 1px solid rgba(110, 231, 255, 0.32);
+    padding: 3px 11px;
+    border-radius: 999px;
+    margin-bottom: 8px;
+  }
+  h1 {
+    margin: 0;
+    font-size: 32px;
+    line-height: 1.2;
+    letter-spacing: 0.02em;
+    background: linear-gradient(90deg, #ffffff 0%, #ffd2e8 58%, #b9f3ff 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  .hero-lead {
+    margin: 10px 0 0;
+    color: var(--text-secondary);
+    font-size: 15px;
+  }
+  .hero-badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .status-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 12px;
+    border-radius: 999px;
+    font-size: 12.5px;
+    font-weight: 600;
+    background: var(--bg-pill);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-primary);
+  }
+  .status-chip .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--cyan);
+    box-shadow: 0 0 8px var(--cyan);
+  }
+  .status-chip.sakura .dot {
+    background: var(--sakura);
+    box-shadow: 0 0 8px var(--sakura);
+  }
+  .status-chip.mint .dot {
+    background: var(--mint);
+    box-shadow: 0 0 8px var(--mint);
+  }
+
+  /* Keycap pill */
+  .kbd {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 26px;
+    padding: 1px 9px;
+    margin: 0 2px;
+    border-radius: 7px;
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 1.5;
+    color: var(--cyan);
+    background: linear-gradient(180deg, rgba(35, 45, 80, 0.95), rgba(20, 26, 50, 0.98));
+    border: 1px solid rgba(110, 231, 255, 0.45);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+    vertical-align: baseline;
+  }
+  .kbd.sakura {
+    color: var(--sakura);
+    border-color: rgba(255, 132, 186, 0.52);
+  }
+  .kbd.violet {
+    color: var(--violet);
+    border-color: rgba(167, 139, 250, 0.52);
+  }
+  .kbd.mint {
+    color: var(--mint);
+    border-color: rgba(94, 242, 214, 0.5);
+  }
+
+  /* Glass cards */
+  .card {
+    background: var(--bg-card);
+    border: 1px solid var(--border-subtle);
+    border-radius: 16px;
+    padding: 20px 22px;
+    box-shadow: 0 10px 28px rgba(5, 8, 22, 0.35);
+    backdrop-filter: blur(10px);
+  }
+  .card-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 14px;
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--text-primary);
+  }
+  .card-title .star { color: var(--sakura); }
+  .card-title.cyan .star { color: var(--cyan); }
+  .card-title.mint .star { color: var(--mint); }
+  .card-title.violet .star { color: var(--violet); }
+
+  /* Main Controller + Bindings layout */
+  .main-grid {
+    display: grid;
+    grid-template-columns: 1.08fr 1fr;
+    gap: 20px;
+    align-items: stretch;
+    margin-bottom: 20px;
+  }
+  .diagram-card {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    position: relative;
+  }
+  .diagram-card svg {
+    width: 100%;
+    height: auto;
+    display: block;
+  }
+  .diagram-note {
+    margin: 10px 0 0;
+    text-align: center;
+    font-size: 12.5px;
+    color: var(--text-muted);
+  }
+
+  /* Binding List */
+  .binding-list {
+    display: grid;
+    grid-template-columns: 98px 1fr;
+    gap: 9px 12px;
+    margin: 0;
+    align-items: center;
+  }
+  .binding-list dt {
+    margin: 0;
+  }
+  .binding-list dd {
+    margin: 0;
+    color: var(--text-secondary);
+    font-size: 14px;
+  }
+  .binding-list dd strong {
+    color: var(--text-primary);
+    font-weight: 600;
+  }
+  .binding-list .key-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    padding: 3px 8px;
+    border-radius: 8px;
+    font-weight: 700;
+    font-size: 13px;
+    color: var(--cyan);
+    background: rgba(16, 22, 44, 0.92);
+    border: 1px solid rgba(110, 231, 255, 0.36);
+  }
+  .binding-list .key-pill.sakura {
+    color: var(--sakura);
+    border-color: rgba(255, 132, 186, 0.48);
+    background: rgba(54, 24, 52, 0.55);
+  }
+  .binding-list .key-pill.violet {
+    color: var(--violet);
+    border-color: rgba(167, 139, 250, 0.48);
+    background: rgba(38, 28, 68, 0.55);
+  }
+  .binding-list .key-pill.mint {
+    color: var(--mint);
+    border-color: rgba(94, 242, 214, 0.45);
+  }
+
+  /* Feature Cards Grid */
+  .feature-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 20px;
+    margin-bottom: 20px;
+  }
+  .card p {
+    margin: 0 0 10px;
+    color: var(--text-secondary);
+    font-size: 14px;
+  }
+  .card p:last-child { margin-bottom: 0; }
+  .card strong { color: var(--text-primary); }
+
+  .voice-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+    margin: 12px 0;
+  }
+  .vpill {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 12.5px;
+    color: var(--sakura-soft);
+    background: rgba(255, 132, 186, 0.12);
+    border: 1px solid rgba(255, 132, 186, 0.34);
+  }
+  .vpill.cyan {
+    color: var(--cyan);
+    background: rgba(110, 231, 255, 0.11);
+    border-color: rgba(110, 231, 255, 0.32);
+  }
+  .vpill.mint {
+    color: var(--mint);
+    background: rgba(94, 242, 214, 0.11);
+    border-color: rgba(94, 242, 214, 0.34);
+  }
+
+  .step-flow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin: 12px 0;
+    padding: 10px 12px;
+    border-radius: 11px;
+    background: rgba(14, 19, 38, 0.8);
+    border: 1px solid var(--border-subtle);
+    font-size: 13.5px;
+    color: var(--text-primary);
+  }
+  .step-arrow {
+    color: var(--violet);
+    font-weight: 700;
+  }
+
+  .sub-list {
+    margin: 10px 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .sub-list li {
+    position: relative;
+    padding-left: 16px;
+    margin-bottom: 6px;
+    color: var(--text-secondary);
+    font-size: 13.5px;
+  }
+  .sub-list li::before {
+    content: "✦";
+    position: absolute;
+    left: 0;
+    color: var(--cyan);
+    font-size: 11px;
+    top: 2px;
+  }
+  .sub-list li:last-child { margin-bottom: 0; }
+
+  /* Quick Menu & Footer */
+  .wide-card {
+    margin-bottom: 20px;
+  }
+  footer {
+    background: rgba(14, 19, 36, 0.82);
+    border: 1px solid var(--border-subtle);
+    border-radius: 14px;
+    padding: 15px 20px;
+    color: var(--text-muted);
+    font-size: 13px;
+  }
+  footer p { margin: 0 0 7px; }
+  footer p:last-child { margin-bottom: 0; }
+  footer strong { color: var(--text-secondary); }
+
+  svg text {
+    font-family: "Microsoft YaHei UI", "PingFang SC", "Segoe UI", sans-serif;
+    font-weight: 600;
+  }
+
+  @media (max-width: 720px) {
+    main { padding: 16px 14px 28px; }
+    h1 { font-size: 25px; }
+    .hero { padding: 16px 18px; }
+    .main-grid, .feature-grid { grid-template-columns: 1fr; gap: 14px; }
+    .binding-list { grid-template-columns: 88px 1fr; gap: 8px 10px; }
+  }
+
+  @page {
+    size: A4 portrait;
+    margin: 11mm;
+  }
+  @media print {
+    body {
+      background: #ffffff !important;
+      color: #161d34 !important;
+      font-size: 11.5px;
+    }
+    main { max-width: none; padding: 0; }
+    .hero, .card, footer {
+      background: #ffffff !important;
+      border: 1px solid #c9d2e8 !important;
+      box-shadow: none !important;
+      backdrop-filter: none !important;
+      break-inside: avoid;
+    }
+    .hero::after { background: #6b5ce7 !important; }
+    h1 {
+      background: none !important;
+      color: #161d34 !important;
+      font-size: 24px;
+    }
+    .eyebrow, .status-chip, .kbd, .vpill, .binding-list .key-pill, .step-flow {
+      background: #f4f6fc !important;
+      color: #1c2848 !important;
+      border-color: #9ba9cc !important;
+      box-shadow: none !important;
+    }
+    .card-title, .card strong, .binding-list dd strong { color: #161d34 !important; }
+    .hero-lead, .card p, .binding-list dd, .sub-list li, footer, .diagram-note { color: #36415c !important; }
+    .card-title .star, .sub-list li::before { color: #a83c76 !important; }
+    .main-grid { grid-template-columns: 1.05fr 1fr; gap: 14px; margin-bottom: 12px; }
+    .feature-grid { grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 12px; }
+    .wide-card { margin-bottom: 12px; }
+    svg { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header class="hero">
+    <div class="hero-top">
+      <div>
+        <div class="eyebrow">✦ NS PRO CONTROLLER · 星穹桌面遥控伴侣</div>
+        <h1>✦ 手柄桌面 · 星穹按键指南</h1>
+      </div>
+      <div class="hero-badges">
+        <span class="status-chip"><span class="dot"></span>长按截图键 1 秒切换模式</span>
+        <span class="status-chip sakura"><span class="dot"></span>Y 键语音控制 / 打字</span>
+        <span class="status-chip mint"><span class="dot"></span>＋ 键游戏库直达</span>
+      </div>
+    </div>
+    <p class="hero-lead">
+      <strong>长按 <span class="kbd">方形截图键</span> 1 秒</strong>，从游戏切入桌面控制；再次长按，无缝回到刚才的游戏。在桌面按 <span class="kbd sakura">Y</span> 可直接用中文声音控屏、打字或喊出游戏名启动！
+    </p>
+  </header>
+
+  <section class="main-grid">
+    <div class="card diagram-card">
+      <svg viewBox="0 0 432 320" role="img" aria-label="NS Pro 手柄按键位置图：底部标注方形截图键切换模式，顶部标注 Y 键语音输入，右侧标注 ＋ 键快捷菜单。">
+        <defs>
+          <linearGradient id="bodyGrad" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#29345c"/>
+            <stop offset="52%" stop-color="#1e2747"/>
+            <stop offset="100%" stop-color="#171e38"/>
+          </linearGradient>
+          <linearGradient id="rimGrad" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stop-color="#ff84ba" stop-opacity="0.85"/>
+            <stop offset="50%" stop-color="#a78bfa" stop-opacity="0.85"/>
+            <stop offset="100%" stop-color="#6ee7ff" stop-opacity="0.9"/>
+          </linearGradient>
+          <linearGradient id="sakuraPill" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stop-color="#4e2348"/>
+            <stop offset="100%" stop-color="#352154"/>
+          </linearGradient>
+          <linearGradient id="cyanPill" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stop-color="#163552"/>
+            <stop offset="100%" stop-color="#1d2c58"/>
+          </linearGradient>
+          <filter id="glowSakura" x="-40%" y="-40%" width="180%" height="180%">
+            <feGaussianBlur stdDeviation="3.2" result="blur"/>
+            <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+          </filter>
+          <filter id="glowCyan" x="-40%" y="-40%" width="180%" height="180%">
+            <feGaussianBlur stdDeviation="3" result="blur"/>
+            <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+          </filter>
+        </defs>
+
+        <!-- Decorative four-point stars -->
+        <path d="M40 34 L42 39 L47 41 L42 43 L40 48 L38 43 L33 41 L38 39 Z" fill="#ff84ba" opacity="0.6"/>
+        <path d="M396 36 L397.8 40.2 L402 42 L397.8 43.8 L396 48 L394.2 43.8 L390 42 L394.2 40.2 Z" fill="#6ee7ff" opacity="0.65"/>
+        <path d="M342 292 L343.4 295.4 L346.8 296.8 L343.4 298.2 L342 301.6 L340.6 298.2 L337.2 296.8 L340.6 295.4 Z" fill="#a78bfa" opacity="0.6"/>
+
+        <!-- Controller silhouette -->
+        <g transform="translate(16, 18)">
+          <!-- Shoulders -->
+          <path d="M62 78 Q63 49 117 47 L126 69 M274 69 L284 47 Q337 50 338 78"
+                fill="#1d2647" stroke="#8599cf" stroke-width="2.2" stroke-linejoin="round"/>
+          <!-- Main shell -->
+          <path d="M95 68 C59 66 44 101 34 146 L15 238 C10 276 45 285 69 256 L116 207 Q201 224 283 207 L331 257 C354 284 388 274 384 241 L365 146 C353 89 342 66 306 68 Q201 81 95 68 Z"
+                fill="url(#bodyGrad)" stroke="url(#rimGrad)" stroke-width="2.4"/>
+
+          <!-- Sticks & D-Pad -->
+          <g fill="#121830" stroke="#7f96cc" stroke-width="2.6">
+            <circle cx="96" cy="123" r="29"/>
+            <circle cx="96" cy="123" r="20" stroke="#6ee7ff" stroke-opacity="0.55" stroke-width="1.8"/>
+            <circle cx="256" cy="168" r="27"/>
+            <circle cx="256" cy="168" r="18.5" stroke="#a78bfa" stroke-opacity="0.6" stroke-width="1.8"/>
+            <path d="M119 165 h14 v-14 h14 v14 h14 v14 h-14 v14 h-14 v-14 h-14 Z"/>
+          </g>
+
+          <!-- Face buttons X A B -->
+          <g fill="#131932" stroke="#879cd1" stroke-width="2.4">
+            <circle cx="302" cy="92" r="11.5"/>
+            <circle cx="325" cy="114" r="11.5"/>
+            <circle cx="302" cy="137" r="11.5"/>
+          </g>
+          <!-- Highlighted Y button (Voice) -->
+          <circle cx="279" cy="114" r="12.5" fill="#3b1d45" stroke="#ff84ba" stroke-width="2.6" filter="url(#glowSakura)"/>
+
+          <!-- Capture button (highlighted cyan) -->
+          <rect x="166" y="128" width="15" height="15" rx="2.5" fill="#132c45" stroke="#6ee7ff" stroke-width="2.2" filter="url(#glowCyan)"/>
+          <circle cx="173.5" cy="135.5" r="3.8" fill="none" stroke="#6ee7ff" stroke-width="1.6"/>
+
+          <!-- Home button -->
+          <circle cx="227" cy="136" r="8" fill="#141a33" stroke="#7588bb" stroke-width="2"/>
+
+          <!-- Minus / Plus buttons -->
+          <circle cx="244" cy="97" r="9.5" fill="#252150" stroke="#a78bfa" stroke-width="1.5" opacity="0.9"/>
+
+          <!-- Button labels -->
+          <g text-anchor="middle" font-size="12.5" fill="#f5f7ff">
+            <text x="302" y="96.5">X</text>
+            <text x="325" y="118.5">A</text>
+            <text x="302" y="141.5">B</text>
+            <text x="279" y="118.5" fill="#ffd1e7">Y</text>
+            <text x="155" y="102" font-size="19" fill="#c7d4f2">−</text>
+            <text x="244" y="102.5" font-size="18" fill="#d9ccff">＋</text>
+          </g>
+
+          <!-- Shoulder labels -->
+          <g text-anchor="middle" font-size="12.5">
+            <text x="78" y="37" fill="#6ee7ff">ZL · 右键</text>
+            <text x="322" y="37" fill="#6ee7ff">ZR · 左键</text>
+          </g>
+        </g>
+
+        <!-- Callout 1: Y · 语音输入 (top center) -->
+        <path d="M290 121 L279 44 L262 26 L256 26" fill="none" stroke="#ff84ba" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        <circle cx="290" cy="121" r="3.2" fill="#ff84ba"/>
+        <rect x="122" y="12" width="134" height="28" rx="14" fill="url(#sakuraPill)" stroke="#ff84ba" stroke-width="1.5"/>
+        <text x="189" y="30.5" text-anchor="middle" font-size="12.5" fill="#ffe1ef">♪ Y · 语音输入</text>
+
+        <!-- Callout 2: 方形截图键 · 切换模式 (bottom center valley) -->
+        <path d="M189.5 164 L189.5 268" fill="none" stroke="#6ee7ff" stroke-width="2" stroke-linecap="round"/>
+        <circle cx="189.5" cy="164" r="3.2" fill="#6ee7ff"/>
+        <rect x="114" y="270" width="158" height="29" rx="14.5" fill="url(#cyanPill)" stroke="#6ee7ff" stroke-width="1.5"/>
+        <text x="193" y="289" text-anchor="middle" font-size="12.5" fill="#ddf9ff">✦ 方形截图键 · 切换</text>
+      </svg>
+      <p class="diagram-note">备用切换手势：同时长按 <span class="kbd">−</span> 与 <span class="kbd">＋</span> 1 秒（可在星穹控制台切换）</p>
+    </div>
+
+    <div class="card">
+      <h2 class="card-title cyan"><span class="star">✦</span>桌面模式按键速查</h2>
+      <dl class="binding-list">
+        <dt><span class="key-pill">左摇杆</span></dt>
+        <dd><strong>移动指针</strong>：轻推微调瞄准，推到底高速跨越屏幕</dd>
+        <dt><span class="key-pill">右摇杆 ↕</span></dt>
+        <dd><strong>上下滚动</strong>：网页、文档、聊天记录平滑滚轮</dd>
+        <dt><span class="key-pill">ZR</span></dt>
+        <dd><strong>鼠标左键</strong>：点击选择，按住移动即可拖动窗口</dd>
+        <dt><span class="key-pill">ZL</span></dt>
+        <dd><strong>鼠标右键</strong>：打开上下文菜单</dd>
+        <dt><span class="key-pill">X</span></dt>
+        <dd><strong>双击左键</strong>：快速打开文件、图标或全屏视频</dd>
+        <dt><span class="key-pill sakura">Y</span></dt>
+        <dd><strong>语音输入 / 打字</strong>：短按开启语音指令或语音打字（可在设置改 L / R）</dd>
+        <dt><span class="key-pill violet">＋</span></dt>
+        <dd><strong>快捷菜单（含游戏库）</strong>：打开星穹浮层，选游戏、切应用、调音量</dd>
+        <dt><span class="key-pill">十字键</span></dt>
+        <dd><strong>菜单导航</strong>：在快捷菜单、游戏库或应用缩略图中移动高亮</dd>
+        <dt><span class="key-pill mint">A / B</span></dt>
+        <dd><strong>确认 / 返回</strong>：确认执行选项，或返回上一级 / 关闭浮层</dd>
+      </dl>
+    </div>
+  </section>
+
+  <section class="feature-grid">
+    <article class="card">
+      <h2 class="card-title"><span class="star">✦</span>用声音控制电脑与打字</h2>
+      <p>
+        桌面模式下按 <span class="kbd sakura">Y</span>（默认短按开关，15 秒无声自动停止；也可改为按住说话）即可召唤星穹语音浮层，支持<strong>语音指令</strong>与<strong>语音打字</strong>双模式切换：
+      </p>
+      <div class="voice-pills">
+        <span class="vpill cyan">回到桌面</span>
+        <span class="vpill cyan">切换应用</span>
+        <span class="vpill">开始打字 / 结束打字</span>
+        <span class="vpill mint">打开 + 游戏名 / 别名</span>
+        <span class="vpill cyan">音量加大 / 减小 / 静音</span>
+        <span class="vpill">点击 / 双击 / 右键</span>
+        <span class="vpill cyan">向下滚 / 向上滚</span>
+        <span class="vpill mint">回到游戏</span>
+      </div>
+      <ul class="sub-list">
+        <li><strong>指令模式</strong>：纯离线本地秒级识别，零延迟执行切屏、滚动、点击、调音量与启动游戏。</li>
+        <li><strong>语音打字</strong>：说「开始打字」或设为默认打字，支持 <strong>Win11 原生语音打字（Win+H）</strong> 与 <strong>内置本地离线听写</strong> 两种引擎。</li>
+        <li><strong>语音启动游戏</strong>：给游戏库设置顺口别名（如「怪猎」「法环」），直接说「打开怪猎」立刻启动！</li>
+      </ul>
+    </article>
+
+    <article class="card">
+      <h2 class="card-title mint"><span class="star">★</span>收藏游戏库一键启动</h2>
+      <p>
+        无需起身摸鼠标找桌面图标——把常玩游戏收进<strong>星穹游戏库</strong>，手柄几秒直达开玩：
+      </p>
+      <div class="step-flow">
+        <span class="kbd violet">＋</span>
+        <span class="step-arrow">→</span>
+        <span>选「★ 游戏库」</span>
+        <span class="step-arrow">→</span>
+        <span class="kbd">十字键</span>
+        <span class="step-arrow">→</span>
+        <span class="kbd mint">A</span>
+        <span class="step-arrow">→</span>
+        <span>启动并自动回游戏模式</span>
+      </div>
+      <ul class="sub-list">
+        <li><strong>一键扫描导入</strong>：在托盘打开「星穹控制台 → ★ 游戏库」，点击「✦ 扫描 Steam / 桌面」自动发现已安装 Steam 游戏与桌面快捷方式，重复项自动跳过。</li>
+        <li><strong>支持任意本地程序</strong>：也可点击「＋ 添加本地游戏」导入任意 <code>.exe</code> / <code>.lnk</code> / <code>.url</code>。</li>
+        <li><strong>自动归还控制权</strong>：开启「启动后自动切回游戏模式」后，按 A 启动游戏的同时自动把 Pro 手柄交回游戏本体。</li>
+      </ul>
+    </article>
+  </section>
+
+  <section class="card wide-card">
+    <h2 class="card-title violet"><span class="star">✦</span>快捷菜单与安全关机说明</h2>
+    <p>
+      按下 <span class="kbd violet">＋</span> 后，可用 <span class="kbd">↑</span> <span class="kbd">↓</span> 快速选择「游戏库」「语音控制」「切换应用」「显示桌面」「屏幕键盘」「音量」或「关机」。
+      选择「切换应用」时会展示窗口缩略图，按 <span class="kbd mint">A</span> 切换；使用「屏幕键盘」时先点击输入框再用 <span class="kbd">ZR</span> 点按；「音量」页按 <span class="kbd">←</span> <span class="kbd">→</span> 细调，<span class="kbd">B</span> 返回。
+    </p>
+    <p>
+      选择「关机」后需先松开 <span class="kbd mint">A</span>，再<strong>持续按住 A 直到进度条走满 1.5 秒</strong>才会执行；中途松手会重置计时，按 <span class="kbd">B</span> 立即取消。手柄断线后会自动取消关机，重新连接后默认恢复游戏模式。
+    </p>
+  </section>
+
+  <footer>
+    <p><strong>✦ 打开控制台：</strong>双击 Windows 系统托盘中的手柄图标，可自定义菜单显示器、指针速度、摇杆死区、语音热键与灵敏度、测试麦克风及管理游戏库。</p>
+    <p><strong>✦ 冲突排查与权限：</strong>若按一次点击却触发两次，请前往 Steam → 设置 → 控制器 → 桌面布局，移除重复的鼠标绑定；若截图键与 Steam 截图冲突，可在控制台改用「− 与 ＋ 同时长按 1 秒」。普通桌面权限适用于日常软件与游戏，Windows 安全桌面（UAC）仍由系统安全接管。</p>
+  </footer>
+</main>
+</body>
+</html>

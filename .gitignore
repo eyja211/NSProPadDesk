@@ -1,0 +1,18 @@
+# Build outputs & portable release bundles
+便携版/
+build-tests/
+*.zip
+
+# Local handoff / private notes
+HANDOFF.md
+
+# High-res uncropped source PNGs (256px embedded assets are tracked)
+src/assets/mascot_idle.png
+src/assets/mascot_listen.png
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+*.user
+*.suo
+.vs/
