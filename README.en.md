@@ -15,7 +15,7 @@ A lightweight Windows 11 x64 desktop remote and anime astral-tech HUD companion 
   - While the voice dock is listening, the left stick and `ZR`/`ZL` still move and click so you can focus any input box; press `X` to switch between Commands and Dictation; saying shutdown only opens the 1.5s hold-`A` confirmation page.
 - **Favorite Game Library**:
   - Manage games in the Astral Console (`★ 游戏库` tab): add local `.exe` / `.lnk` / `.url` files, or one-click scan installed **Steam** libraries and desktop shortcuts, with custom voice aliases and ordering.
-  - Press `＋` → **Game Library** → `A` (or speak the game name/alias) to launch immediately and automatically return to Game Mode.
+  - Press `＋` → **Game Library** → `A` (or speak the game name/alias) to launch immediately, **automatically switch to fullscreen** (hotkey-agnostic Win32 borderless fullscreen first, with verified `Alt+Enter` → `F4` → `F11` fallback for fixed-size games, leaving already-fullscreen games untouched), and automatically return to Game Mode.
 - **Anti-Misoperation & Safety**: Automatically releases virtual keys and stops the microphone on disconnect, lock screen, sleep, or returning to a game. Requires all buttons released and sticks centered in the deadzone for 120ms before re-arming. Shutdown requires releasing `A` and then holding `A` continuously for 1.5 seconds.
 
 ## Default Controls

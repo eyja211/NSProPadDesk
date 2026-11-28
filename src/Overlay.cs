@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
@@ -25,6 +26,7 @@ namespace PadDesk
             public int Selected;
             public float SmoothSelect;
             public int LibraryScroll;
+            public float SmoothLibraryScroll;
             public int Progress;
             public string ToastText;
             public VoiceStatus Voice;
@@ -74,12 +76,30 @@ namespace PadDesk
             public byte AlphaFormat;
         }
 
+        [StructLayout(LayoutKind.Sequential)]
+        struct BitmapInfoHeader
+        {
+            public uint biSize;
+            public int biWidth;
+            public int biHeight;
+            public ushort biPlanes;
+            public ushort biBitCount;
+            public uint biCompression;
+            public uint biSizeImage;
+            public int biXPelsPerMeter;
+            public int biYPelsPerMeter;
+            public uint biClrUsed;
+            public uint biClrImportant;
+        }
+
         const byte AC_SRC_OVER = 0x00;
         const byte AC_SRC_ALPHA = 0x01;
         const int ULW_ALPHA = 0x00000002;
         const float ShadowPad = 14f;
         const int VisibleLibraryRows = 5;
         const int EqBarCount = 16;
+        const int HighFpsIntervalMs = 14;
+        const int IdleFpsIntervalMs = 50;
 
         [DllImport("user32.dll")]
         static extern IntPtr MonitorFromPoint(Point p, uint flags);
@@ -112,9 +132,16 @@ namespace PadDesk
         static extern IntPtr SelectObject(IntPtr hDC, IntPtr hObject);
         [DllImport("gdi32.dll", ExactSpelling = true, SetLastError = true)]
         static extern bool DeleteObject(IntPtr hObject);
+        [DllImport("gdi32.dll", ExactSpelling = true, SetLastError = true)]
+        static extern IntPtr CreateDIBSection(IntPtr hdc, ref BitmapInfoHeader pbmi, uint iUsage, out IntPtr ppvBits, IntPtr hSection, uint dwOffset);
+        [DllImport("winmm.dll")]
+        static extern uint timeBeginPeriod(uint period);
+        [DllImport("winmm.dll")]
+        static extern uint timeEndPeriod(uint period);
 
         readonly Timer toastTimer = new Timer { Interval = 2200 };
-        readonly Timer animTimer = new Timer { Interval = 33 };
+        readonly Timer animTimer = new Timer { Interval = HighFpsIntervalMs };
+        readonly Stopwatch animClock = Stopwatch.StartNew();
 
         readonly Font fontTitle = new Font("Microsoft YaHei UI", 22f, FontStyle.Bold, GraphicsUnit.Pixel);
         readonly Font fontTag = new Font("Microsoft YaHei UI", 10.5f, FontStyle.Bold, GraphicsUnit.Pixel);
@@ -146,15 +173,32 @@ namespace PadDesk
         int progress;
         int libraryScroll;
         float smoothSelect;
+        float smoothSelectVel;
+        float smoothLibraryScroll;
+        float smoothScrollVel;
         float smoothAudioLevel;
         float pulsePhase;
         float scale = 1f;
         int winX, winY, winW, winH;
         bool visible;
+        bool highResTimerActive;
+        long lastAnimMs;
+        long lastVolumePollMs;
         int cachedVolume = -1;
         bool cachedMuted;
         bool cachedVolumeValid;
-        int volumePollTicks;
+
+        // Persistent zero-copy 32bpp premultiplied ARGB DIB surface for UpdateLayeredWindow
+        IntPtr surfaceDc;
+        IntPtr surfaceBmp;
+        IntPtr surfaceOldBmp;
+        IntPtr surfaceBits;
+        Bitmap surfaceBitmap;
+        int surfaceW, surfaceH;
+
+        // Pre-rendered static backdrop cache (glass card, radial aurora glows, shadow, avatar, footer)
+        Bitmap backdropCache;
+        string backdropKey;
 
         public OverlayForm()
         {
@@ -222,6 +266,7 @@ namespace PadDesk
         public void SetPreferences(Preferences prefs)
         {
             this.prefs = prefs;
+            InvalidateBackdropCache();
             if (visible && (currentMode == VisualMode.Modal && page == Page.Menu || currentMode == VisualMode.Voice))
                 PushLiveFrame();
         }
@@ -230,6 +275,7 @@ namespace PadDesk
         {
             toastTimer.Stop();
             bool pageChanged = next != page;
+            int prevSelected = selected;
             page = next;
 
             if (page == Page.Menu)
@@ -244,13 +290,32 @@ namespace PadDesk
 
             progress = Math.Max(0, Math.Min(100, percent));
 
-            if (pageChanged || Math.Abs(selected - smoothSelect) > 3.5f)
+            if (pageChanged)
+            {
                 smoothSelect = selected;
+                smoothSelectVel = 0f;
+            }
+            else if (selected != prevSelected)
+            {
+                // Nudge immediately by one micro-step so highlight begins gliding on the very press frame (0ms lag).
+                StepSpring(ref smoothSelect, ref smoothSelectVel, selected, 28f, 0.012f);
+            }
 
             if (page == Page.Library)
             {
-                if (pageChanged) libraryScroll = 0;
-                EnsureLibrarySelectionBounds();
+                if (pageChanged)
+                {
+                    libraryScroll = 0;
+                    EnsureLibrarySelectionBounds();
+                    smoothLibraryScroll = libraryScroll;
+                    smoothScrollVel = 0f;
+                }
+                else
+                {
+                    EnsureLibrarySelectionBounds();
+                    if (Math.Abs(libraryScroll - smoothLibraryScroll) > 0.002f)
+                        StepSpring(ref smoothLibraryScroll, ref smoothScrollVel, libraryScroll, 24f, 0.012f);
+                }
             }
 
             if (page == Page.Closed)
@@ -268,8 +333,11 @@ namespace PadDesk
                 return;
             }
 
-            if (page == Page.Menu || page == Page.Volume)
+            if (page == Page.Volume || (page == Page.Menu && pageChanged))
+            {
                 RefreshVolume();
+                lastVolumePollMs = animClock.ElapsedMilliseconds;
+            }
 
             if (page == Page.Menu)
                 Text = "手柄桌面 · " + Items[selected];
@@ -352,6 +420,7 @@ namespace PadDesk
                     int count = library != null ? library.Count : 0;
                     state.Selected = count > 0 ? Math.Max(0, Math.Min(count - 1, previewSelection)) : 0;
                     state.LibraryScroll = ComputeScrollWindow(state.Selected, count, 0);
+                    state.SmoothLibraryScroll = state.LibraryScroll;
                 }
                 else
                     state.Selected = Math.Max(0, previewSelection);
@@ -381,9 +450,92 @@ namespace PadDesk
             return RenderBitmap(state, designW, designH, pxW, pxH);
         }
 
+        internal double BenchmarkMenuFrameMs(int frames)
+        {
+            if (frames <= 0) return 0;
+            RenderState s = new RenderState();
+            s.Mode = VisualMode.Modal;
+            s.Page = Page.Menu;
+            s.Selected = 2;
+            s.SmoothSelect = 1.4f;
+            s.Phase = 1.1f;
+            s.VolumeValid = true;
+            s.VolumePercent = 72;
+            int dw, dh;
+            GetDesignSize(VisualMode.Modal, Page.Menu, out dw, out dh);
+            int pxW = (int)Math.Ceiling(dw * 1.25f);
+            int pxH = (int)Math.Ceiling(dh * 1.25f);
+            EnsureLayeredSurface(pxW, pxH);
+            // Warm up backdrop cache once (same as live Menu open)
+            RenderIntoTarget(surfaceBitmap, s, dw, dh, pxW, pxH, true);
+            Stopwatch sw = Stopwatch.StartNew();
+            for (int i = 0; i < frames; i++)
+            {
+                s.SmoothSelect = 0.2f + (i % 50) * 0.08f;
+                s.Phase += 0.05f;
+                RenderIntoTarget(surfaceBitmap, s, dw, dh, pxW, pxH, true);
+            }
+            sw.Stop();
+            return sw.Elapsed.TotalMilliseconds / frames;
+        }
+
         static bool IsVoiceVisibleState(VoiceStatus status)
         {
             return status != null && status.State != VoiceState.Idle;
+        }
+
+        static void StepSpring(ref float value, ref float velocity, float target, float omega, float dt)
+        {
+            float diff = value - target;
+            float exp = (float)Math.Exp(-omega * dt);
+            float next = target + (diff + (velocity + omega * diff) * dt) * exp;
+            velocity = (velocity - (velocity + omega * diff) * omega * dt) * exp;
+            value = next;
+            if (Math.Abs(value - target) < 0.002f && Math.Abs(velocity) < 0.01f)
+            {
+                value = target;
+                velocity = 0f;
+            }
+        }
+
+        bool IsMotionActive()
+        {
+            if (Math.Abs(selected - smoothSelect) > 0.002f || Math.Abs(smoothSelectVel) > 0.01f) return true;
+            if (page == Page.Library && (Math.Abs(libraryScroll - smoothLibraryScroll) > 0.002f || Math.Abs(smoothScrollVel) > 0.01f)) return true;
+            return false;
+        }
+
+        void EnsureHighResTimer(bool enable)
+        {
+            if (enable == highResTimerActive) return;
+            try
+            {
+                if (enable) timeBeginPeriod(1);
+                else timeEndPeriod(1);
+                highResTimerActive = enable;
+            }
+            catch { }
+        }
+
+        void UpdateTimerCadence()
+        {
+            if (!visible)
+            {
+                animTimer.Stop();
+                EnsureHighResTimer(false);
+                return;
+            }
+            bool needsHighFps = IsMotionActive() ||
+                                currentMode == VisualMode.Voice ||
+                                (currentMode == VisualMode.Modal && page == Page.Power);
+            int targetInterval = needsHighFps ? HighFpsIntervalMs : IdleFpsIntervalMs;
+            EnsureHighResTimer(needsHighFps);
+            if (animTimer.Interval != targetInterval) animTimer.Interval = targetInterval;
+            if (!animTimer.Enabled)
+            {
+                lastAnimMs = animClock.ElapsedMilliseconds;
+                animTimer.Start();
+            }
         }
 
         void OnToastTick(object sender, EventArgs e)
@@ -407,45 +559,54 @@ namespace PadDesk
             if (!visible || IsDisposed || !IsHandleCreated)
             {
                 animTimer.Stop();
+                EnsureHighResTimer(false);
                 return;
             }
 
-            pulsePhase += 0.11f;
+            long nowMs = animClock.ElapsedMilliseconds;
+            float dt = lastAnimMs > 0 ? (nowMs - lastAnimMs) / 1000f : 0.016f;
+            lastAnimMs = nowMs;
+            if (dt < 0.001f) dt = 0.001f;
+            if (dt > 0.05f) dt = 0.05f;
+
+            pulsePhase += dt * 3.3f;
             if (pulsePhase > 628.3185f) pulsePhase -= 628.3185f;
 
-            float selDiff = selected - smoothSelect;
-            if (Math.Abs(selDiff) < 0.008f) smoothSelect = selected;
-            else smoothSelect += selDiff * 0.34f;
+            if (Math.Abs(selected - smoothSelect) > 0.002f || Math.Abs(smoothSelectVel) > 0.01f)
+                StepSpring(ref smoothSelect, ref smoothSelectVel, selected, 28f, dt);
+
+            if (page == Page.Library && (Math.Abs(libraryScroll - smoothLibraryScroll) > 0.002f || Math.Abs(smoothScrollVel) > 0.01f))
+                StepSpring(ref smoothLibraryScroll, ref smoothScrollVel, libraryScroll, 24f, dt);
 
             if (currentMode == VisualMode.Voice && voiceStatus != null)
             {
                 bool activeMic = voiceStatus.State == VoiceState.ListeningCommands ||
                                  voiceStatus.State == VoiceState.ListeningDictation;
                 float targetLevel = activeMic ? Math.Max(0f, Math.Min(100f, voiceStatus.AudioLevel)) : 0f;
-                float rate = targetLevel > smoothAudioLevel ? 0.48f : 0.20f;
-                smoothAudioLevel += (targetLevel - smoothAudioLevel) * rate;
+                float levelK = targetLevel > smoothAudioLevel ? 22f : 8f;
+                smoothAudioLevel += (targetLevel - smoothAudioLevel) * (1f - (float)Math.Exp(-levelK * dt));
                 if (Math.Abs(smoothAudioLevel - targetLevel) < 0.2f) smoothAudioLevel = targetLevel;
 
                 for (int i = 0; i < EqBarCount; i++)
                 {
                     float targetBar = ComputeEqBarTarget(i, smoothAudioLevel, pulsePhase, voiceStatus.State);
-                    float barRate = targetBar > eqBars[i] ? 0.52f : 0.25f;
-                    eqBars[i] += (targetBar - eqBars[i]) * barRate;
+                    float barK = targetBar > eqBars[i] ? 24f : 10f;
+                    eqBars[i] += (targetBar - eqBars[i]) * (1f - (float)Math.Exp(-barK * dt));
                 }
             }
 
             if (currentMode == VisualMode.Modal && (page == Page.Volume || page == Page.Menu))
             {
-                volumePollTicks++;
-                int period = page == Page.Volume ? 5 : 18;
-                if (volumePollTicks >= period)
+                long periodMs = page == Page.Volume ? 250 : 1400;
+                if (nowMs - lastVolumePollMs >= periodMs && !IsMotionActive())
                 {
-                    volumePollTicks = 0;
+                    lastVolumePollMs = nowMs;
                     RefreshVolume();
                 }
             }
 
             PushLiveFrame();
+            UpdateTimerCadence();
         }
 
         void RefreshVolume()
@@ -499,6 +660,7 @@ namespace PadDesk
         {
             visible = false;
             animTimer.Stop();
+            EnsureHighResTimer(false);
             if (IsHandleCreated) ShowWindow(Handle, 0);
         }
 
@@ -506,6 +668,8 @@ namespace PadDesk
         {
             Screen targetScreen = screen ?? Screen.PrimaryScreen;
             activeScreen = targetScreen;
+            bool wasVisible = visible;
+            int prevX = winX, prevY = winY, prevW = winW, prevH = winH;
             currentMode = mode;
 
             Rectangle area = targetScreen != null ? targetScreen.WorkingArea : new Rectangle(0, 0, 1920, 1080);
@@ -543,9 +707,13 @@ namespace PadDesk
 
             IntPtr hwnd = Handle;
             PushLiveFrame();
-            // WinForms Show() can activate a top-level form on first display; use SWP_NOACTIVATE | SWP_SHOWWINDOW.
-            SetWindowPos(hwnd, new IntPtr(-1), winX, winY, winW, winH, 0x10 | 0x40);
-            if (!animTimer.Enabled) animTimer.Start();
+            if (!wasVisible || prevX != winX || prevY != winY || prevW != winW || prevH != winH)
+            {
+                // WinForms Show() can activate a top-level form on first display; use SWP_NOACTIVATE | SWP_SHOWWINDOW.
+                SetWindowPos(hwnd, new IntPtr(-1), winX, winY, winW, winH, 0x10 | 0x40);
+            }
+            lastAnimMs = animClock.ElapsedMilliseconds;
+            UpdateTimerCadence();
         }
 
         static float QueryMonitorDpi(Rectangle area)
@@ -569,6 +737,7 @@ namespace PadDesk
             s.Selected = selected;
             s.SmoothSelect = smoothSelect;
             s.LibraryScroll = libraryScroll;
+            s.SmoothLibraryScroll = smoothLibraryScroll;
             s.Progress = progress;
             s.ToastText = toast;
             s.Voice = voiceStatus;
@@ -581,59 +750,100 @@ namespace PadDesk
             return s;
         }
 
-        void PushLiveFrame()
+        void EnsureLayeredSurface(int w, int h)
         {
-            if (!visible || IsDisposed || !IsHandleCreated || winW <= 0 || winH <= 0) return;
+            if (surfaceBitmap != null && surfaceW == w && surfaceH == h) return;
+            DisposeLayeredSurface();
 
-            int designW, designH;
-            GetDesignSize(currentMode, page, out designW, out designH);
-            RenderState state = BuildLiveState();
-
-            using (Bitmap bmp = RenderBitmap(state, designW, designH, winW, winH))
-            {
-                PresentLayeredBitmap(Handle, bmp, winX, winY);
-            }
-        }
-
-        static void PresentLayeredBitmap(IntPtr hwnd, Bitmap bmp, int x, int y)
-        {
             IntPtr screenDc = GetDC(IntPtr.Zero);
-            IntPtr memDc = IntPtr.Zero;
-            IntPtr hBitmap = IntPtr.Zero;
-            IntPtr oldBitmap = IntPtr.Zero;
             try
             {
-                memDc = CreateCompatibleDC(screenDc);
-                hBitmap = bmp.GetHbitmap(Color.FromArgb(0));
-                oldBitmap = SelectObject(memDc, hBitmap);
+                surfaceDc = CreateCompatibleDC(screenDc);
+                BitmapInfoHeader bmi = new BitmapInfoHeader();
+                bmi.biSize = (uint)Marshal.SizeOf(typeof(BitmapInfoHeader));
+                bmi.biWidth = w;
+                bmi.biHeight = -h; // top-down DIB matches GDI+ Bitmap memory layout directly
+                bmi.biPlanes = 1;
+                bmi.biBitCount = 32;
+                bmi.biCompression = 0; // BI_RGB
 
-                NativeSize size = new NativeSize(bmp.Width, bmp.Height);
-                NativePoint pointSource = new NativePoint(0, 0);
-                NativePoint topPos = new NativePoint(x, y);
-                BlendFunction blend = new BlendFunction();
-                blend.BlendOp = AC_SRC_OVER;
-                blend.BlendFlags = 0;
-                blend.SourceConstantAlpha = 255;
-                blend.AlphaFormat = AC_SRC_ALPHA;
+                surfaceBmp = CreateDIBSection(surfaceDc, ref bmi, 0, out surfaceBits, IntPtr.Zero, 0);
+                if (surfaceBmp == IntPtr.Zero || surfaceBits == IntPtr.Zero)
+                    throw new InvalidOperationException("CreateDIBSection failed");
 
-                UpdateLayeredWindow(hwnd, screenDc, ref topPos, ref size, memDc, ref pointSource, 0, ref blend, ULW_ALPHA);
+                surfaceOldBmp = SelectObject(surfaceDc, surfaceBmp);
+                surfaceBitmap = new Bitmap(w, h, w * 4, PixelFormat.Format32bppPArgb, surfaceBits);
+                surfaceW = w;
+                surfaceH = h;
+            }
+            catch
+            {
+                DisposeLayeredSurface();
+                throw;
             }
             finally
             {
                 if (screenDc != IntPtr.Zero) ReleaseDC(IntPtr.Zero, screenDc);
-                if (hBitmap != IntPtr.Zero)
-                {
-                    if (memDc != IntPtr.Zero && oldBitmap != IntPtr.Zero) SelectObject(memDc, oldBitmap);
-                    DeleteObject(hBitmap);
-                }
-                if (memDc != IntPtr.Zero) DeleteDC(memDc);
             }
         }
 
-        Bitmap RenderBitmap(RenderState s, int designW, int designH, int pxW, int pxH)
+        void DisposeLayeredSurface()
         {
-            Bitmap bmp = new Bitmap(pxW, pxH, PixelFormat.Format32bppPArgb);
-            using (Graphics g = Graphics.FromImage(bmp))
+            if (surfaceBitmap != null) { surfaceBitmap.Dispose(); surfaceBitmap = null; }
+            if (surfaceDc != IntPtr.Zero)
+            {
+                if (surfaceOldBmp != IntPtr.Zero) { SelectObject(surfaceDc, surfaceOldBmp); surfaceOldBmp = IntPtr.Zero; }
+                if (surfaceBmp != IntPtr.Zero) { DeleteObject(surfaceBmp); surfaceBmp = IntPtr.Zero; }
+                DeleteDC(surfaceDc);
+                surfaceDc = IntPtr.Zero;
+            }
+            else if (surfaceBmp != IntPtr.Zero)
+            {
+                DeleteObject(surfaceBmp);
+                surfaceBmp = IntPtr.Zero;
+            }
+            surfaceBits = IntPtr.Zero;
+            surfaceW = 0;
+            surfaceH = 0;
+        }
+
+        void InvalidateBackdropCache()
+        {
+            if (backdropCache != null) { backdropCache.Dispose(); backdropCache = null; }
+            backdropKey = null;
+        }
+
+        string BuildBackdropKey(RenderState s, int pxW, int pxH)
+        {
+            if (s.Mode == VisualMode.Modal)
+            {
+                if (s.Page == Page.Menu)
+                {
+                    string vKey = prefs != null ? prefs.VoiceKeyLabel : "Y";
+                    return "Menu|" + pxW + "x" + pxH + "|" + vKey;
+                }
+                if (s.Page == Page.Library)
+                    return "Lib|" + pxW + "x" + pxH;
+                if (s.Page == Page.Volume)
+                    return "Vol|" + pxW + "x" + pxH + "|" + (s.VolumeValid && s.VolumeMuted ? "M" : "A");
+                return "Pwr|" + pxW + "x" + pxH;
+            }
+            if (s.Mode == VisualMode.Toast)
+                return "Toast|" + pxW + "x" + pxH;
+            VoiceStatus vs = s.Voice;
+            bool isErr = vs != null && vs.State == VoiceState.Error;
+            bool isDict = vs != null && (vs.Dictation || vs.State == VoiceState.ListeningDictation);
+            return "Voice|" + pxW + "x" + pxH + "|" + (isErr ? "E" : (isDict ? "D" : "C"));
+        }
+
+        Bitmap EnsureBackdropCache(RenderState s, int designW, int designH, int pxW, int pxH)
+        {
+            string key = BuildBackdropKey(s, pxW, pxH);
+            if (backdropCache != null && backdropKey == key) return backdropCache;
+
+            InvalidateBackdropCache();
+            Bitmap cache = new Bitmap(pxW, pxH, PixelFormat.Format32bppPArgb);
+            using (Graphics g = Graphics.FromImage(cache))
             {
                 g.Clear(Color.Transparent);
                 g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -644,21 +854,101 @@ namespace PadDesk
                 g.ScaleTransform(pxW / (float)designW, pxH / (float)designH);
 
                 if (s.Mode == VisualMode.Toast)
-                    DrawToastPanel(g, s, designW, designH);
+                    DrawToastBackdrop(g, designW, designH);
                 else if (s.Mode == VisualMode.Voice)
-                    DrawVoiceDock(g, s, designW, designH);
+                    DrawVoiceBackdrop(g, s, designW, designH);
                 else
                 {
                     switch (s.Page)
                     {
-                        case Page.Menu: DrawMenuPage(g, s, designW, designH); break;
-                        case Page.Library: DrawLibraryPage(g, s, designW, designH); break;
-                        case Page.Power: DrawPowerPage(g, s, designW, designH); break;
-                        default: DrawVolumePage(g, s, designW, designH); break;
+                        case Page.Menu: DrawMenuBackdrop(g, designW, designH); break;
+                        case Page.Library: DrawLibraryBackdrop(g, designW, designH); break;
+                        case Page.Power: DrawPowerBackdrop(g, designW, designH); break;
+                        default: DrawVolumeBackdrop(g, s, designW, designH); break;
                     }
                 }
             }
+            backdropCache = cache;
+            backdropKey = key;
+            return backdropCache;
+        }
+
+        void PushLiveFrame()
+        {
+            if (!visible || IsDisposed || !IsHandleCreated || winW <= 0 || winH <= 0) return;
+
+            int designW, designH;
+            GetDesignSize(currentMode, page, out designW, out designH);
+            RenderState state = BuildLiveState();
+
+            EnsureLayeredSurface(winW, winH);
+            RenderIntoTarget(surfaceBitmap, state, designW, designH, winW, winH, true);
+
+            IntPtr screenDc = GetDC(IntPtr.Zero);
+            try
+            {
+                NativeSize size = new NativeSize(winW, winH);
+                NativePoint pointSource = new NativePoint(0, 0);
+                NativePoint topPos = new NativePoint(winX, winY);
+                BlendFunction blend = new BlendFunction();
+                blend.BlendOp = AC_SRC_OVER;
+                blend.BlendFlags = 0;
+                blend.SourceConstantAlpha = 255;
+                blend.AlphaFormat = AC_SRC_ALPHA;
+                UpdateLayeredWindow(Handle, screenDc, ref topPos, ref size, surfaceDc, ref pointSource, 0, ref blend, ULW_ALPHA);
+            }
+            finally
+            {
+                if (screenDc != IntPtr.Zero) ReleaseDC(IntPtr.Zero, screenDc);
+            }
+        }
+
+        Bitmap RenderBitmap(RenderState s, int designW, int designH, int pxW, int pxH)
+        {
+            Bitmap bmp = new Bitmap(pxW, pxH, PixelFormat.Format32bppPArgb);
+            RenderIntoTarget(bmp, s, designW, designH, pxW, pxH, false);
             return bmp;
+        }
+
+        void RenderIntoTarget(Bitmap target, RenderState s, int designW, int designH, int pxW, int pxH, bool useBackdropCache)
+        {
+            Bitmap cached = useBackdropCache ? EnsureBackdropCache(s, designW, designH, pxW, pxH) : null;
+            using (Graphics g = Graphics.FromImage(target))
+            {
+                if (cached != null)
+                {
+                    g.CompositingMode = CompositingMode.SourceCopy;
+                    g.InterpolationMode = InterpolationMode.NearestNeighbor;
+                    g.DrawImageUnscaled(cached, 0, 0);
+                    g.CompositingMode = CompositingMode.SourceOver;
+                }
+                else
+                {
+                    g.Clear(Color.Transparent);
+                }
+
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.CompositingQuality = CompositingQuality.HighQuality;
+                g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                g.ScaleTransform(pxW / (float)designW, pxH / (float)designH);
+
+                if (s.Mode == VisualMode.Toast)
+                    DrawToastPanel(g, s, designW, designH, cached == null);
+                else if (s.Mode == VisualMode.Voice)
+                    DrawVoiceDock(g, s, designW, designH, cached == null);
+                else
+                {
+                    switch (s.Page)
+                    {
+                        case Page.Menu: DrawMenuPage(g, s, designW, designH, cached == null); break;
+                        case Page.Library: DrawLibraryPage(g, s, designW, designH, cached == null); break;
+                        case Page.Power: DrawPowerPage(g, s, designW, designH, cached == null); break;
+                        default: DrawVolumePage(g, s, designW, designH, cached == null); break;
+                    }
+                }
+            }
         }
 
         // =====================================================================
@@ -959,17 +1249,16 @@ namespace PadDesk
         // 1. Quick Menu (Page.Menu) — 520 x 584
         // =====================================================================
 
-        void DrawMenuPage(Graphics g, RenderState s, int w, int h)
+        void DrawMenuBackdrop(Graphics g, int w, int h)
         {
             DrawGlassCard(g, w, h, 18f, Theme.Sakura, Theme.Violet, Theme.Cyan, true);
 
-            // Header
-            DrawAvatarWithAura(g, mascotIdle, new RectangleF(34f, 30f, 48f, 48f), Theme.Sakura, Theme.Cyan, 0.15f, s.Phase);
+            // Header (static elements baked once into backdropCache)
+            DrawAvatarWithAura(g, mascotIdle, new RectangleF(34f, 30f, 48f, 48f), Theme.Sakura, Theme.Cyan, 0.15f, 1.15f);
             DrawTextLine(g, "桌面控制台", fontTitle, Theme.TextPrimary, new RectangleF(94f, 28f, 250f, 30f), StringAlignment.Near);
             DrawPill(g, "✦ ASTRAL PAD · 桌面模式", fontTag, 94f, 60f, 19f,
                 Color.FromArgb(145, 58, 36, 86), Color.FromArgb(145, 24, 52, 86),
                 Color.FromArgb(130, Theme.Sakura), Theme.SakuraSoft, 9f);
-            DrawStarCluster(g, 468f, 44f, s.Phase, Theme.SakuraSoft, Theme.Cyan);
             DrawDivider(g, 34f, 90f, 452f, Theme.Violet);
 
             // 7 resting item cards
@@ -993,24 +1282,52 @@ namespace PadDesk
                 }
             }
 
+            // Footer
+            string voiceKey = prefs != null ? prefs.VoiceKeyLabel : "Y";
+            DrawDivider(g, 34f, 514f, 452f, Theme.Cyan);
+            DrawFooterBar(g, new RectangleF(24f, 520f, w - 48f, 38f), new KeyHint[]
+            {
+                new KeyHint("↑↓", "选择", Theme.Cyan),
+                new KeyHint("A", "确认", Theme.Sakura),
+                new KeyHint(voiceKey, "语音", Theme.Mint),
+                new KeyHint("B", "返回", Theme.Violet)
+            });
+        }
+
+        void DrawMenuPage(Graphics g, RenderState s, int w, int h, bool includeBackdrop)
+        {
+            if (includeBackdrop) DrawMenuBackdrop(g, w, h);
+
+            DrawStarCluster(g, 468f, 44f, s.Phase, Theme.SakuraSoft, Theme.Cyan);
+
+            const float listTop = 102f;
+            const float rowH = 50f;
+            const float rowGap = 8f;
+            const float stride = rowH + rowGap;
+            const float cardX = 34f;
+            const float cardW = 452f;
+
             // Smooth gliding selection highlight
             float clampedSel = Math.Max(0f, Math.Min(Items.Length - 1f, s.SmoothSelect));
             float selY = listTop + clampedSel * stride;
             bool powerHover = clampedSel > 5.45f;
             DrawSelectionHighlight(g, new RectangleF(cardX, selY, cardW, rowH), 12f, powerHover, s.Phase);
 
-            // Item contents (vector icons, labels, live status pills)
+            // Item contents (vector icons, smoothly cross-faded labels, live status pills)
             string voiceKey = prefs != null ? prefs.VoiceKeyLabel : "Y";
             int gameCount = library != null ? library.Count : 0;
 
             for (int i = 0; i < Items.Length; i++)
             {
                 float ry = listTop + i * stride;
-                bool active = Math.Abs(i - clampedSel) < 0.48f;
+                float dist = Math.Abs(i - clampedSel);
+                float activeWeight = Math.Max(0f, 1f - dist);
+                bool active = activeWeight > 0.52f;
 
                 DrawMenuIcon(g, i, new RectangleF(52f, ry + 11f, 28f, 28f), active, s.VolumeMuted);
 
-                Color labelColor = active ? Theme.TextPrimary : (i == 6 ? Color.FromArgb(238, 200, 212) : Theme.TextSecondary);
+                Color restColor = i == 6 ? Color.FromArgb(238, 200, 212) : Theme.TextSecondary;
+                Color labelColor = LerpColor(restColor, Theme.TextPrimary, activeWeight);
                 DrawTextLine(g, Items[i], active ? fontItem : fontItemNormal, labelColor,
                     new RectangleF(92f, ry, 210f, rowH), StringAlignment.Near);
 
@@ -1058,23 +1375,14 @@ namespace PadDesk
                     badgeRight -= bw + 10f;
                 }
 
-                if (active)
+                if (activeWeight > 0.15f)
                 {
-                    float starScale = 5.4f + 1.1f * (float)Math.Sin(s.Phase * 2.1f);
+                    float starScale = (5.4f + 1.1f * (float)Math.Sin(s.Phase * 2.1f)) * activeWeight;
+                    Color starCol = i == 6 ? Theme.Coral : Theme.SakuraSoft;
                     Theme.DrawFourPointStar(g, badgeRight - 6f, ry + rowH * 0.5f, starScale,
-                        i == 6 ? Theme.Coral : Theme.SakuraSoft);
+                        Color.FromArgb((int)(255 * activeWeight), starCol));
                 }
             }
-
-            // Footer
-            DrawDivider(g, 34f, 514f, 452f, Theme.Cyan);
-            DrawFooterBar(g, new RectangleF(24f, 520f, w - 48f, 38f), new KeyHint[]
-            {
-                new KeyHint("↑↓", "选择", Theme.Cyan),
-                new KeyHint("A", "确认", Theme.Sakura),
-                new KeyHint(voiceKey, "语音", Theme.Mint),
-                new KeyHint("B", "返回", Theme.Violet)
-            });
         }
 
         static void DrawSelectionHighlight(Graphics g, RectangleF rect, float radius, bool danger, float phase)
@@ -1259,18 +1567,30 @@ namespace PadDesk
         // 2. Game Library (Page.Library) — 540 x 520
         // =====================================================================
 
-        void DrawLibraryPage(Graphics g, RenderState s, int w, int h)
+        void DrawLibraryBackdrop(Graphics g, int w, int h)
         {
             DrawGlassCard(g, w, h, 18f, Theme.Sakura, Theme.Violet, Theme.Cyan, true);
-
-            int count = library != null ? library.Count : 0;
-
-            // Header
-            DrawAvatarWithAura(g, mascotIdle, new RectangleF(34f, 30f, 48f, 48f), Theme.Cyan, Theme.Sakura, 0.18f, s.Phase);
+            DrawAvatarWithAura(g, mascotIdle, new RectangleF(34f, 30f, 48f, 48f), Theme.Cyan, Theme.Sakura, 0.18f, 1.15f);
             DrawTextLine(g, "我的游戏库", fontTitle, Theme.TextPrimary, new RectangleF(94f, 28f, 240f, 30f), StringAlignment.Near);
             DrawPill(g, "✦ STARLIGHT LAUNCHER", fontTag, 94f, 60f, 19f,
                 Color.FromArgb(145, 24, 52, 86), Color.FromArgb(145, 52, 36, 86),
                 Color.FromArgb(135, Theme.Cyan), Theme.Cyan, 9f);
+            DrawDivider(g, 34f, 90f, 472f, Theme.Cyan);
+            DrawDivider(g, 34f, 448f, 472f, Theme.Violet);
+            DrawFooterBar(g, new RectangleF(20f, 456f, w - 40f, 38f), new KeyHint[]
+            {
+                new KeyHint("↑↓", "选择", Theme.Cyan),
+                new KeyHint("A", "启动游戏", Theme.Sakura),
+                new KeyHint("X", "管理游戏库", Theme.Mint),
+                new KeyHint("B", "返回", Theme.Violet)
+            });
+        }
+
+        void DrawLibraryPage(Graphics g, RenderState s, int w, int h, bool includeBackdrop)
+        {
+            if (includeBackdrop) DrawLibraryBackdrop(g, w, h);
+
+            int count = library != null ? library.Count : 0;
 
             string counterText = count > 0 ? String.Format("{0} / {1}", s.Selected + 1, count) : "未添加";
             float cw = MeasurePill(g, counterText, fontBadge, 12f);
@@ -1279,8 +1599,6 @@ namespace PadDesk
                 count > 0 ? Color.FromArgb(185, 54, 38, 92) : Color.FromArgb(175, 48, 28, 66),
                 count > 0 ? Color.FromArgb(180, Theme.Cyan) : Color.FromArgb(165, Theme.Sakura),
                 count > 0 ? Theme.Cyan : Theme.SakuraSoft, 12f);
-
-            DrawDivider(g, 34f, 90f, 472f, Theme.Cyan);
 
             if (count <= 0)
             {
@@ -1295,83 +1613,97 @@ namespace PadDesk
                 bool hasScroll = count > VisibleLibraryRows;
                 float cardX = 34f;
                 float cardW = hasScroll ? 462f : 472f;
-                int visibleCount = Math.Min(VisibleLibraryRows, count - s.LibraryScroll);
+                float scrollPos = Math.Max(0f, Math.Min(Math.Max(0, count - VisibleLibraryRows), s.SmoothLibraryScroll));
+                int firstIdx = Math.Max(0, (int)Math.Floor(scrollPos));
+                int lastIdx = Math.Min(count - 1, (int)Math.Ceiling(scrollPos + VisibleLibraryRows));
 
-                // Resting cards
-                for (int slot = 0; slot < visibleCount; slot++)
+                RectangleF viewport = new RectangleF(cardX - 4f, listTop - 4f, cardW + 8f, VisibleLibraryRows * stride - rowGap + 8f);
+                GraphicsState saved = g.Save();
+                try
                 {
-                    float ry = listTop + slot * stride;
-                    RectangleF rr = new RectangleF(cardX, ry, cardW, rowH);
-                    using (GraphicsPath rp = Theme.RoundedRect(rr, 13f))
-                    using (SolidBrush bg = new SolidBrush(Theme.ItemRest))
-                    using (Pen bd = new Pen(Theme.BorderSubtle, 1f))
+                    g.SetClip(viewport, CombineMode.Intersect);
+
+                    // Resting cards
+                    for (int idx = firstIdx; idx <= lastIdx; idx++)
                     {
-                        g.FillPath(bg, rp);
-                        g.DrawPath(bd, rp);
-                    }
-                }
-
-                // Gliding highlight within visible window
-                float relSmooth = Math.Max(0f, Math.Min(visibleCount - 1f, s.SmoothSelect - s.LibraryScroll));
-                DrawSelectionHighlight(g, new RectangleF(cardX, listTop + relSmooth * stride, cardW, rowH), 13f, false, s.Phase);
-
-                // Rows content
-                for (int slot = 0; slot < visibleCount; slot++)
-                {
-                    int idx = s.LibraryScroll + slot;
-                    GameEntry entry = library.GetAt(idx);
-                    if (entry == null) continue;
-                    float ry = listTop + slot * stride;
-                    bool active = idx == s.Selected;
-
-                    // Icon box (36x36)
-                    RectangleF iconBox = new RectangleF(cardX + 14f, ry + 11f, 36f, 36f);
-                    DrawGameIconSlot(g, entry, iconBox, active);
-
-                    // Launch badge on right
-                    float rightLimit = cardX + cardW - 14f;
-                    if (active)
-                    {
-                        string launchText = "启动 ▸";
-                        float lw = MeasurePill(g, launchText, fontBadge, 11f);
-                        DrawPill(g, launchText, fontBadge, rightLimit - lw, ry + 17f, 24f,
-                            Color.FromArgb(220, 255, 118, 178), Color.FromArgb(220, 96, 206, 248),
-                            Color.FromArgb(215, 255, 255, 255), Color.FromArgb(255, 16, 20, 40), 11f);
-                        rightLimit -= lw + 10f;
-                    }
-                    else
-                    {
-                        DrawTextLine(g, "▸", fontSub, Theme.TextMuted,
-                            new RectangleF(rightLimit - 16f, ry, 16f, rowH), StringAlignment.Far);
-                        rightLimit -= 20f;
-                    }
-
-                    // Title line
-                    float textX = cardX + 62f;
-                    float textW = Math.Max(40f, rightLimit - textX);
-                    DrawTextLine(g, entry.Name, active ? fontItem : fontItemNormal,
-                        active ? Theme.TextPrimary : Color.FromArgb(225, 232, 250),
-                        new RectangleF(textX, ry + 7f, textW, 24f), StringAlignment.Near);
-
-                    // Source pill + Voice alias hint
-                    string src = String.IsNullOrEmpty(entry.Source) ? "本地程序" : entry.Source;
-                    Color srcAccent = ResolveSourceColor(src);
-                    float srcW = DrawPill(g, src, fontTag, textX, ry + 33f, 18f,
-                        Color.FromArgb(140, srcAccent.R / 4, srcAccent.G / 4, srcAccent.B / 4 + 28),
-                        Color.FromArgb(140, 22, 28, 56),
-                        Color.FromArgb(155, srcAccent), srcAccent, 8f);
-
-                    if (!String.IsNullOrEmpty(entry.VoiceAlias))
-                    {
-                        string aliasLabel = "♪ 可说「" + entry.VoiceAlias.Trim() + "」";
-                        float ax = textX + srcW + 8f;
-                        float aw = rightLimit - ax;
-                        if (aw > 36f)
+                        float ry = listTop + (idx - scrollPos) * stride;
+                        RectangleF rr = new RectangleF(cardX, ry, cardW, rowH);
+                        using (GraphicsPath rp = Theme.RoundedRect(rr, 13f))
+                        using (SolidBrush bg = new SolidBrush(Theme.ItemRest))
+                        using (Pen bd = new Pen(Theme.BorderSubtle, 1f))
                         {
-                            DrawTextLine(g, aliasLabel, fontSub, active ? Theme.SakuraSoft : Theme.TextMuted,
-                                new RectangleF(ax, ry + 32f, aw, 20f), StringAlignment.Near);
+                            g.FillPath(bg, rp);
+                            g.DrawPath(bd, rp);
                         }
                     }
+
+                    // Gliding highlight within visible window
+                    float clampedSel = Math.Max(0f, Math.Min(count - 1f, s.SmoothSelect));
+                    float highlightY = listTop + (clampedSel - scrollPos) * stride;
+                    DrawSelectionHighlight(g, new RectangleF(cardX, highlightY, cardW, rowH), 13f, false, s.Phase);
+
+                    // Rows content
+                    for (int idx = firstIdx; idx <= lastIdx; idx++)
+                    {
+                        GameEntry entry = library.GetAt(idx);
+                        if (entry == null) continue;
+                        float ry = listTop + (idx - scrollPos) * stride;
+                        float activeWeight = Math.Max(0f, 1f - Math.Abs(idx - clampedSel));
+                        bool active = activeWeight > 0.52f;
+
+                        // Icon box (36x36)
+                        RectangleF iconBox = new RectangleF(cardX + 14f, ry + 11f, 36f, 36f);
+                        DrawGameIconSlot(g, entry, iconBox, active);
+
+                        // Launch badge on right
+                        float rightLimit = cardX + cardW - 14f;
+                        if (active)
+                        {
+                            string launchText = "启动 ▸";
+                            float lw = MeasurePill(g, launchText, fontBadge, 11f);
+                            DrawPill(g, launchText, fontBadge, rightLimit - lw, ry + 17f, 24f,
+                                Color.FromArgb(220, 255, 118, 178), Color.FromArgb(220, 96, 206, 248),
+                                Color.FromArgb(215, 255, 255, 255), Color.FromArgb(255, 16, 20, 40), 11f);
+                            rightLimit -= lw + 10f;
+                        }
+                        else
+                        {
+                            DrawTextLine(g, "▸", fontSub, Theme.TextMuted,
+                                new RectangleF(rightLimit - 16f, ry, 16f, rowH), StringAlignment.Far);
+                            rightLimit -= 20f;
+                        }
+
+                        // Title line
+                        float textX = cardX + 62f;
+                        float textW = Math.Max(40f, rightLimit - textX);
+                        DrawTextLine(g, entry.Name, active ? fontItem : fontItemNormal,
+                            LerpColor(Color.FromArgb(225, 232, 250), Theme.TextPrimary, activeWeight),
+                            new RectangleF(textX, ry + 7f, textW, 24f), StringAlignment.Near);
+
+                        // Source pill + Voice alias hint
+                        string src = String.IsNullOrEmpty(entry.Source) ? "本地程序" : entry.Source;
+                        Color srcAccent = ResolveSourceColor(src);
+                        float srcW = DrawPill(g, src, fontTag, textX, ry + 33f, 18f,
+                            Color.FromArgb(140, srcAccent.R / 4, srcAccent.G / 4, srcAccent.B / 4 + 28),
+                            Color.FromArgb(140, 22, 28, 56),
+                            Color.FromArgb(155, srcAccent), srcAccent, 8f);
+
+                        if (!String.IsNullOrEmpty(entry.VoiceAlias))
+                        {
+                            string aliasLabel = "♪ 可说「" + entry.VoiceAlias.Trim() + "」";
+                            float ax = textX + srcW + 8f;
+                            float aw = rightLimit - ax;
+                            if (aw > 36f)
+                            {
+                                DrawTextLine(g, aliasLabel, fontSub, active ? Theme.SakuraSoft : Theme.TextMuted,
+                                    new RectangleF(ax, ry + 32f, aw, 20f), StringAlignment.Near);
+                            }
+                        }
+                    }
+                }
+                finally
+                {
+                    g.Restore(saved);
                 }
 
                 // Vertical scroll track indicator
@@ -1384,7 +1716,7 @@ namespace PadDesk
 
                     float ratio = VisibleLibraryRows / (float)count;
                     float thumbH = Math.Max(28f, track.Height * ratio);
-                    float progressRatio = s.LibraryScroll / (float)(count - VisibleLibraryRows);
+                    float progressRatio = scrollPos / (float)(count - VisibleLibraryRows);
                     float thumbY = track.Y + (track.Height - thumbH) * progressRatio;
                     RectangleF thumb = new RectangleF(track.X, thumbY, track.Width, thumbH);
                     using (GraphicsPath thp = Theme.RoundedRect(thumb, 2.2f))
@@ -1392,16 +1724,6 @@ namespace PadDesk
                         g.FillPath(thb, thp);
                 }
             }
-
-            // Footer
-            DrawDivider(g, 34f, 448f, 472f, Theme.Violet);
-            DrawFooterBar(g, new RectangleF(20f, 456f, w - 40f, 38f), new KeyHint[]
-            {
-                new KeyHint("↑↓", "选择", Theme.Cyan),
-                new KeyHint("A", "启动游戏", Theme.Sakura),
-                new KeyHint("X", "管理游戏库", Theme.Mint),
-                new KeyHint("B", "返回", Theme.Violet)
-            });
         }
 
         void DrawEmptyLibraryState(Graphics g, float phase)
@@ -1537,15 +1859,29 @@ namespace PadDesk
         // 3. System Volume (Page.Volume) — 500 x 268
         // =====================================================================
 
-        void DrawVolumePage(Graphics g, RenderState s, int w, int h)
+        void DrawVolumeBackdrop(Graphics g, RenderState s, int w, int h)
         {
             bool muted = s.VolumeValid && s.VolumeMuted;
-            int vol = s.VolumeValid ? Math.Max(0, Math.Min(100, s.VolumePercent)) : 50;
-
             DrawGlassCard(g, w, h, 18f,
                 muted ? Theme.Coral : Theme.Sakura,
                 Theme.Violet,
                 muted ? Theme.Sakura : Theme.Cyan, true);
+            DrawDivider(g, 36f, 76f, 428f, muted ? Theme.Coral : Theme.Cyan);
+            DrawDivider(g, 36f, 202f, 428f, Theme.Violet);
+            DrawFooterBar(g, new RectangleF(24f, 209f, w - 48f, 36f), new KeyHint[]
+            {
+                new KeyHint("←→", "调节", Theme.Cyan),
+                new KeyHint("A", "静音开关", Theme.Sakura),
+                new KeyHint("B", "返回", Theme.Violet)
+            });
+        }
+
+        void DrawVolumePage(Graphics g, RenderState s, int w, int h, bool includeBackdrop)
+        {
+            bool muted = s.VolumeValid && s.VolumeMuted;
+            int vol = s.VolumeValid ? Math.Max(0, Math.Min(100, s.VolumePercent)) : 50;
+
+            if (includeBackdrop) DrawVolumeBackdrop(g, s, w, h);
 
             // Header
             Theme.DrawFourPointStar(g, 43f, 41f, 6.2f, muted ? Theme.Coral : Theme.SakuraSoft);
@@ -1559,8 +1895,6 @@ namespace PadDesk
                 muted ? Color.FromArgb(180, 56, 20, 40) : Color.FromArgb(165, 42, 36, 86),
                 muted ? Color.FromArgb(185, Theme.Coral) : Color.FromArgb(160, Theme.Cyan),
                 muted ? Theme.Coral : Theme.Cyan, 10f);
-
-            DrawDivider(g, 36f, 76f, 428f, muted ? Theme.Coral : Theme.Cyan);
 
             // Speaker icon + Hero readout
             DrawLargeSpeakerIcon(g, 68f, 118f, vol, muted);
@@ -1629,15 +1963,6 @@ namespace PadDesk
             }
             using (SolidBrush coreDot = new SolidBrush(muted ? Theme.Coral : Theme.SakuraSoft))
                 g.FillEllipse(coreDot, thumbX - 3f, thumbY - 3f, 6f, 6f);
-
-            // Footer
-            DrawDivider(g, 36f, 202f, 428f, Theme.Violet);
-            DrawFooterBar(g, new RectangleF(24f, 209f, w - 48f, 36f), new KeyHint[]
-            {
-                new KeyHint("←→", "调节", Theme.Cyan),
-                new KeyHint("A", "静音开关", Theme.Sakura),
-                new KeyHint("B", "返回", Theme.Violet)
-            });
         }
 
         static void DrawLargeSpeakerIcon(Graphics g, float cx, float cy, int vol, bool muted)
@@ -1688,19 +2013,28 @@ namespace PadDesk
         // 4. Power Confirmation (Page.Power) — 500 x 288
         // =====================================================================
 
-        void DrawPowerPage(Graphics g, RenderState s, int w, int h)
+        void DrawPowerBackdrop(Graphics g, int w, int h)
         {
             DrawGlassCard(g, w, h, 18f, Theme.Coral, Theme.Sakura, Theme.Amber, true);
-
-            // Header
             DrawTextLine(g, "关闭电脑", fontTitle, Theme.TextPrimary, new RectangleF(36f, 25f, 112f, 30f), StringAlignment.Near);
             DrawPill(g, "POWER SEQUENCE", fontTag, 140f, 31f, 19f,
                 Color.FromArgb(180, 86, 24, 46), Color.FromArgb(180, 62, 22, 48),
                 Color.FromArgb(180, Theme.Coral), Color.FromArgb(255, 178, 192), 9f);
+            DrawDivider(g, 36f, 64f, 428f, Theme.Coral);
+            DrawDivider(g, 36f, 216f, 428f, Theme.Coral);
+            DrawFooterBar(g, new RectangleF(24f, 224f, w - 48f, 36f), new KeyHint[]
+            {
+                new KeyHint("A", "长按确认", Theme.Coral),
+                new KeyHint("B", "取消返回", Theme.Cyan)
+            });
+        }
+
+        void DrawPowerPage(Graphics g, RenderState s, int w, int h, bool includeBackdrop)
+        {
+            if (includeBackdrop) DrawPowerBackdrop(g, w, h);
+
             float pStar = 0.7f + 0.3f * (float)Math.Sin(s.Phase * 2.3f);
             Theme.DrawFourPointStar(g, 458f, 40f, 5.5f + pStar * 1.5f, Color.FromArgb((int)(175 + 75 * pStar), Theme.Coral));
-
-            DrawDivider(g, 36f, 64f, 428f, Theme.Coral);
 
             // Centered radial progress ring (68px diameter)
             const float ringSize = 68f;
@@ -1770,21 +2104,13 @@ namespace PadDesk
                 using (SolidBrush sp = new SolidBrush(Color.White))
                     g.FillEllipse(sp, track.X + barW - 4.5f, track.Y + 1.5f, 7f, 7f);
             }
-
-            // Footer
-            DrawDivider(g, 36f, 216f, 428f, Theme.Coral);
-            DrawFooterBar(g, new RectangleF(24f, 224f, w - 48f, 36f), new KeyHint[]
-            {
-                new KeyHint("A", "长按确认", Theme.Coral),
-                new KeyHint("B", "取消返回", Theme.Cyan)
-            });
         }
 
         // =====================================================================
         // 5. Top Floating Toast Pill — 500 x 86
         // =====================================================================
 
-        void DrawToastPanel(Graphics g, RenderState s, int w, int h)
+        void DrawToastBackdrop(Graphics g, int w, int h)
         {
             DrawGlassCard(g, w, h, 16f, Theme.Sakura, Theme.Violet, Theme.Cyan, false);
 
@@ -1804,16 +2130,6 @@ namespace PadDesk
             using (LinearGradientBrush bb = new LinearGradientBrush(bar, Theme.Sakura, Theme.Cyan, LinearGradientMode.Vertical))
                 g.FillPath(bb, bp);
 
-            // Animated starlight emblem
-            float pulse = 0.72f + 0.28f * (float)Math.Sin(s.Phase * 2.2f);
-            DrawRadialGlow(g, 50f, 43f, 18f, 18f, Color.FromArgb((int)(88 * pulse), Theme.Cyan));
-            Theme.DrawFourPointStar(g, 50f, 43f, 7.2f + pulse * 1.4f, Theme.SakuraSoft);
-            Theme.DrawFourPointStar(g, 58f, 35f, 3.0f, Theme.Cyan);
-
-            // Toast message
-            DrawTextLine(g, s.ToastText ?? "", fontToast, Theme.TextPrimary,
-                new RectangleF(70f, 14f, 372f, 58f), StringAlignment.Near);
-
             // Right decorative telemetry dots
             Color[] dots = { Theme.Cyan, Theme.Violet, Theme.SakuraSoft };
             int[] alphas = { 215, 165, 115 };
@@ -1824,11 +2140,38 @@ namespace PadDesk
             }
         }
 
+        void DrawToastPanel(Graphics g, RenderState s, int w, int h, bool includeBackdrop)
+        {
+            if (includeBackdrop) DrawToastBackdrop(g, w, h);
+
+            // Animated starlight emblem
+            float pulse = 0.72f + 0.28f * (float)Math.Sin(s.Phase * 2.2f);
+            DrawRadialGlow(g, 50f, 43f, 18f, 18f, Color.FromArgb((int)(88 * pulse), Theme.Cyan));
+            Theme.DrawFourPointStar(g, 50f, 43f, 7.2f + pulse * 1.4f, Theme.SakuraSoft);
+            Theme.DrawFourPointStar(g, 58f, 35f, 3.0f, Theme.Cyan);
+
+            // Toast message
+            DrawTextLine(g, s.ToastText ?? "", fontToast, Theme.TextPrimary,
+                new RectangleF(70f, 14f, 372f, 58f), StringAlignment.Near);
+        }
+
         // =====================================================================
         // 6. Bottom Anime Voice Dock — 560 x 144
         // =====================================================================
 
-        void DrawVoiceDock(Graphics g, RenderState s, int w, int h)
+        void DrawVoiceBackdrop(Graphics g, RenderState s, int w, int h)
+        {
+            VoiceStatus vs = s.Voice ?? new VoiceStatus();
+            bool isDictation = vs.Dictation || vs.State == VoiceState.ListeningDictation;
+            bool isError = vs.State == VoiceState.Error;
+            Color rimStart = isError ? Theme.Coral : (isDictation ? Theme.Sakura : Theme.Cyan);
+            Color rimMid = isError ? Theme.Sakura : Theme.Violet;
+            Color rimEnd = isError ? Theme.Amber : (isDictation ? Theme.SakuraSoft : Theme.Mint);
+            DrawGlassCard(g, w, h, 18f, rimStart, rimMid, rimEnd, true);
+            DrawDivider(g, 104f, 92f, 426f, rimStart);
+        }
+
+        void DrawVoiceDock(Graphics g, RenderState s, int w, int h, bool includeBackdrop)
         {
             VoiceStatus vs = s.Voice ?? new VoiceStatus();
             bool isListening = vs.State == VoiceState.ListeningCommands || vs.State == VoiceState.ListeningDictation;
@@ -1840,7 +2183,7 @@ namespace PadDesk
             Color rimMid = isError ? Theme.Sakura : Theme.Violet;
             Color rimEnd = isError ? Theme.Amber : (isDictation ? Theme.SakuraSoft : Theme.Mint);
 
-            DrawGlassCard(g, w, h, 18f, rimStart, rimMid, rimEnd, true);
+            if (includeBackdrop) DrawVoiceBackdrop(g, s, w, h);
 
             // Circular navigator avatar (mascotListen while actively listening, mascotIdle otherwise)
             Image avatar = isListening ? (mascotListen ?? mascotIdle) : mascotIdle;
@@ -1885,7 +2228,6 @@ namespace PadDesk
                 new RectangleF(232f, 54f, 298f, 32f), StringAlignment.Near);
 
             // Bottom Row: compact Hint or console keycap pills
-            DrawDivider(g, 104f, 92f, 426f, rimStart);
             DrawVoiceBottomRow(g, vs, new RectangleF(104f, 97f, 426f, 24f));
         }
 
@@ -2073,6 +2415,9 @@ namespace PadDesk
                 toastTimer.Dispose();
                 animTimer.Stop();
                 animTimer.Dispose();
+                EnsureHighResTimer(false);
+                DisposeLayeredSurface();
+                InvalidateBackdropCache();
 
                 fontTitle.Dispose();
                 fontTag.Dispose();

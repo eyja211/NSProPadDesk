@@ -242,6 +242,12 @@ namespace PadDesk
             catch (Exception ex) { Report(ex.Message); }
         }
 
+        string LaunchGameFromSettings(GameEntry entry)
+        {
+            string err;
+            return windows.LaunchGameEntry(entry, out err) ? null : (err ?? "未知错误");
+        }
+
         void OpenSettings(int tab)
         {
             if (settings == null || settings.IsDisposed)
@@ -254,7 +260,8 @@ namespace PadDesk
                     Guide,
                     voice.StartTest,
                     voice.StopTest,
-                    tab);
+                    tab,
+                    LaunchGameFromSettings);
             }
             else
             {
@@ -295,6 +302,7 @@ namespace PadDesk
                 Application.ApplicationExit -= AppExit;
                 voice.Dispose();
                 windows.Release();
+                windows.Dispose();
                 sdl.Dispose();
                 windows.Release();
                 if (settings != null) settings.Dispose();

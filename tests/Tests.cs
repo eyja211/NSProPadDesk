@@ -207,20 +207,39 @@ namespace PadDesk
             s.Tap(Button.A);
             Assert(s.H.LaunchedGames == 1 && s.H.LastLaunchedIndex == 1 && !s.C.Desktop, "launching game auto-switches to game mode");
 
-            // 6. GameLibrary persistence roundtrip in temp file
+            // 6. GameLibrary persistence roundtrip in temp file (including AutoFullscreen + legacy 9-column compatibility)
             string tempFile = Path.Combine(Path.GetTempPath(), "paddesk_test_" + Guid.NewGuid().ToString("N") + ".tsv");
             try
             {
                 var saveLib = new GameLibrary(tempFile);
-                saveLib.ReplaceAll(lib.Snapshot());
+                var list = lib.Snapshot();
+                list[0].AutoFullscreen = true;
+                list[1].AutoFullscreen = false;
+                saveLib.ReplaceAll(list);
                 saveLib.Save();
                 var loadLib = new GameLibrary(tempFile);
                 loadLib.Load();
                 Assert(loadLib.Count == 2 && loadLib.GetAt(0).Name == "黑神话：悟空" && loadLib.GetAt(1).VoiceAlias == "法环, 老头环", "library tsv roundtrip");
+                Assert(loadLib.GetAt(0).AutoFullscreen && !loadLib.GetAt(1).AutoFullscreen, "AutoFullscreen persists per game");
+
+                // Legacy 9-column TSV row must default AutoFullscreen = true
+                File.WriteAllText(tempFile, "# legacy\nid1\t旧收藏游戏\tsteam://rungameid/100\t\t\t\t\tSteam\t1\n", System.Text.Encoding.UTF8);
+                loadLib.Load();
+                Assert(loadLib.Count == 1 && loadLib.GetAt(0).AutoFullscreen, "legacy tsv defaults AutoFullscreen to true");
             }
             finally
             {
                 if (File.Exists(tempFile)) File.Delete(tempFile);
+            }
+
+            // 7. Overlay 60fps DIB + backdrop cache frame benchmark
+            using (var ov = new OverlayForm())
+            {
+                ov.SetPreferences(new Preferences());
+                ov.SetLibrary(lib);
+                double avgMs = ov.BenchmarkMenuFrameMs(45);
+                Console.WriteLine("INFO overlay menu frame avg: " + avgMs.ToString("0.00") + " ms");
+                Assert(avgMs < 14.0, "overlay menu animation frame too slow: " + avgMs.ToString("0.00") + " ms");
             }
         }
 
@@ -357,18 +376,143 @@ namespace PadDesk
             Console.WriteLine("PASS rendered UI previews to " + outDir);
         }
 
+        sealed class LockedF4GameForm : Form
+        {
+            bool isFs;
+            public bool ReceivedF11;
+            public LockedF4GameForm()
+            {
+                Text = "Locked F4 Test Game";
+                StartPosition = FormStartPosition.CenterScreen;
+                FormBorderStyle = FormBorderStyle.FixedSingle;
+                MaximizeBox = false;
+                ClientSize = new Size(640, 400);
+                MaximumSize = new Size(660, 440);
+                BackColor = Color.FromArgb(24, 32, 58);
+                KeyPreview = true;
+            }
+            protected override void OnKeyDown(KeyEventArgs e)
+            {
+                base.OnKeyDown(e);
+                if (e.KeyCode == Keys.F4 && !isFs)
+                {
+                    isFs = true;
+                    MaximumSize = Size.Empty;
+                    FormBorderStyle = FormBorderStyle.None;
+                    Bounds = Screen.FromControl(this).Bounds;
+                }
+                else if (e.KeyCode == Keys.F11)
+                {
+                    ReceivedF11 = true;
+                }
+            }
+        }
+
+        static void RunFullscreenFixture(string mode)
+        {
+            Application.EnableVisualStyles();
+            Form form;
+            if (mode == "locked-f4")
+                form = new LockedF4GameForm();
+            else
+                form = new Form
+                {
+                    Text = "Borderless Test Game",
+                    StartPosition = FormStartPosition.CenterScreen,
+                    FormBorderStyle = FormBorderStyle.Sizable,
+                    ClientSize = new Size(640, 400),
+                    BackColor = Color.FromArgb(24, 42, 64)
+                };
+            using (form)
+            using (var timeout = new System.Windows.Forms.Timer { Interval = 10000 })
+            {
+                timeout.Tick += delegate { form.Close(); };
+                timeout.Start();
+                form.Shown += delegate { form.Activate(); };
+                Application.Run(form);
+            }
+        }
+
+        static void PumpFor(int ms)
+        {
+            var sw = Stopwatch.StartNew();
+            while (sw.ElapsedMilliseconds < ms)
+            {
+                Application.DoEvents();
+                Thread.Sleep(15);
+            }
+        }
+
+        [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+
+        static void TestAutoFullscreenLive()
+        {
+            Application.EnableVisualStyles();
+            var prev = WindowsDesktop.GetForegroundWindow();
+            var input = new InputWriter(delegate { });
+            using (var enforcer = new FullscreenEnforcer(input))
+            {
+                // Case 1: Resizable windowed game (no fullscreen hotkey at all) -> Stage 1 Borderless Fullscreen
+                RunSingleFullscreenCase(enforcer, "resizable", "Stage 1 universal borderless fullscreen");
+                // Case 2: Fixed-size locked game that ONLY reacts to F4 -> Stage 2 verified hotkey cascade
+                RunSingleFullscreenCase(enforcer, "locked-f4", "Stage 2 locked-window F4 fallback fullscreen");
+            }
+            if (prev != IntPtr.Zero) SetForegroundWindow(prev);
+        }
+
+        static void RunSingleFullscreenCase(FullscreenEnforcer enforcer, string mode, string label)
+        {
+            var fakeEntry = new GameEntry { Name = label, Target = Application.ExecutablePath, AutoFullscreen = true };
+            var ctx = enforcer.CaptureContext(fakeEntry, Screen.PrimaryScreen);
+            var psi = new ProcessStartInfo(Application.ExecutablePath, "--fs-fixture " + mode)
+            {
+                UseShellExecute = false
+            };
+            using (var child = Process.Start(psi))
+            {
+                try
+                {
+                    enforcer.BeginTracking(ctx, child.Id);
+                    bool becameFs = false;
+                    IntPtr tracked = IntPtr.Zero;
+                    var sw = Stopwatch.StartNew();
+                    while (sw.ElapsedMilliseconds < 6500)
+                    {
+                        PumpFor(50);
+                        if (enforcer.TrackedWindow != IntPtr.Zero) tracked = enforcer.TrackedWindow;
+                        if (tracked != IntPtr.Zero && FullscreenEnforcer.IsWindowFullscreen(tracked))
+                        {
+                            becameFs = true;
+                            break;
+                        }
+                    }
+                    enforcer.Cancel();
+                    Assert(becameFs, "FAILED: " + label);
+                    Console.WriteLine("PASS " + label);
+                }
+                finally
+                {
+                    enforcer.Cancel();
+                    try { if (!child.HasExited) { child.CloseMainWindow(); child.WaitForExit(1000); } } catch { }
+                    try { if (!child.HasExited) child.Kill(); } catch { }
+                }
+            }
+        }
+
         [STAThread]
         public static int Main(string[] args)
         {
             try
             {
                 if (args.Length != 0 && args[0] == "--window-fixture") { DesktopTest.RunFixture(); return 0; }
+                if (args.Length >= 2 && args[0] == "--fs-fixture") { RunFullscreenFixture(args[1]); return 0; }
+                if (args.Length != 0 && args[0] == "--test-fullscreen") { TestAutoFullscreenLive(); return 0; }
                 if (args.Length != 0 && args[0] == "--windows") { DesktopTest.Run(); return 0; }
                 if (args.Length >= 2 && args[0] == "--render-previews") { RenderPreviews(args[1]); return 0; }
                 Routing(); Console.WriteLine("PASS game/desktop, pointer, menu, volume mute, window fallback");
                 Reconnect(); Console.WriteLine("PASS alternate chord, disconnect, rearm");
                 Shutdown(); Console.WriteLine("PASS power confirmation, cancellation, disconnect, one simulated request");
-                VoiceAndLibrary(); Console.WriteLine("PASS voice toggle/PTT, command parser, game aliases, safe power confirm, game library");
+                VoiceAndLibrary(); Console.WriteLine("PASS voice toggle/PTT, command parser, game aliases, safe power confirm, game library & 60fps overlay");
                 VirtualInput(); Console.WriteLine("PASS native SDL3 virtual joystick (including Y voice button) to actions");
                 return 0;
             }

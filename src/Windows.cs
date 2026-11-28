@@ -130,7 +130,7 @@ namespace PadDesk
         }
     }
 
-    internal sealed class WindowsDesktop : IDesktop
+    internal sealed class WindowsDesktop : IDesktop, IDisposable
     {
         [DllImport("user32")] internal static extern IntPtr GetForegroundWindow();
         [DllImport("user32")] static extern bool SetForegroundWindow(IntPtr h);
@@ -143,6 +143,7 @@ namespace PadDesk
         readonly Preferences prefs;
         readonly GameLibrary library;
         public readonly InputWriter Input;
+        readonly FullscreenEnforcer fullscreen;
         readonly Stopwatch clock;
         readonly OverlayForm overlay;
         readonly Action<bool> mode;
@@ -180,6 +181,12 @@ namespace PadDesk
                     report("Windows 未接收输入，请切回普通权限窗口");
                 }
             });
+            fullscreen = new FullscreenEnforcer(Input);
+        }
+
+        public void Dispose()
+        {
+            fullscreen.Dispose();
         }
 
         public void AttachVoice(VoiceEngine engine)
@@ -206,6 +213,7 @@ namespace PadDesk
 
         public void EnterDesktop()
         {
+            fullscreen.Cancel();
             IntPtr h = GetForegroundWindow();
             target = IsShell(h) ? IntPtr.Zero : h;
             gameScreen = target == IntPtr.Zero ? Screen.FromPoint(Cursor.Position).DeviceName : Screen.FromHandle(h).DeviceName;
@@ -327,6 +335,19 @@ namespace PadDesk
 
         public int LibraryCount { get { return library != null ? library.Count : 0; } }
 
+        public bool LaunchGameEntry(GameEntry entry, out string error)
+        {
+            error = null;
+            if (entry == null) { error = "未找到游戏条目"; return false; }
+            FullscreenEnforcer.LaunchContext ctx = entry.AutoFullscreen
+                ? fullscreen.CaptureContext(entry, Display())
+                : null;
+            int launchedPid;
+            if (!GameLibrary.Launch(entry, out launchedPid, out error)) return false;
+            if (ctx != null) fullscreen.BeginTracking(ctx, launchedPid);
+            return true;
+        }
+
         public bool LaunchLibraryGame(int index, out bool switchToGameMode)
         {
             switchToGameMode = false;
@@ -334,13 +355,15 @@ namespace PadDesk
             GameEntry entry = library.GetAt(index);
             if (entry == null) return false;
             string err;
-            if (!GameLibrary.Launch(entry, out err))
+            if (!LaunchGameEntry(entry, out err))
             {
                 report("启动失败 · " + err);
                 return false;
             }
             switchToGameMode = entry.AutoGameMode;
-            overlay.Toast(Display(), "正在启动《" + entry.Name + "》");
+            overlay.Toast(Display(), entry.AutoFullscreen
+                ? "正在启动《" + entry.Name + "》· 自动全屏"
+                : "正在启动《" + entry.Name + "》");
             return true;
         }
 
@@ -380,10 +403,12 @@ namespace PadDesk
                         if (g != null)
                         {
                             string err;
-                            if (GameLibrary.Launch(g, out err))
+                            if (LaunchGameEntry(g, out err))
                             {
                                 if (voice != null && voice.Active) voice.Stop(false);
-                                overlay.Toast(Display(), "正在启动《" + g.Name + "》");
+                                overlay.Toast(Display(), g.AutoFullscreen
+                                    ? "正在启动《" + g.Name + "》· 自动全屏"
+                                    : "正在启动《" + g.Name + "》");
                                 if (g.AutoGameMode && controller != null) controller.SwitchToGameMode();
                             }
                             else report("启动失败 · " + err);

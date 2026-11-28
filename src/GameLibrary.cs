@@ -20,6 +20,7 @@ namespace PadDesk
         public string VoiceAlias;
         public string Source; // "Steam" / "快捷方式" / "本地程序" / "自定义"
         public bool AutoGameMode;
+        public bool AutoFullscreen;
 
         public GameEntry()
         {
@@ -32,6 +33,7 @@ namespace PadDesk
             VoiceAlias = "";
             Source = "本地程序";
             AutoGameMode = true;
+            AutoFullscreen = true;
         }
 
         public GameEntry Clone()
@@ -46,7 +48,8 @@ namespace PadDesk
                 IconPath = IconPath,
                 VoiceAlias = VoiceAlias,
                 Source = Source,
-                AutoGameMode = AutoGameMode
+                AutoGameMode = AutoGameMode,
+                AutoFullscreen = AutoFullscreen
             };
         }
     }
@@ -169,6 +172,7 @@ namespace PadDesk
                     if (cols.Length > 6) e.VoiceAlias = Unescape(cols[6]);
                     if (cols.Length > 7) e.Source = Unescape(cols[7]);
                     if (cols.Length > 8) e.AutoGameMode = cols[8] != "0";
+                    if (cols.Length > 9) e.AutoFullscreen = cols[9] != "0";
                     if (!String.IsNullOrEmpty(e.Name) && !String.IsNullOrEmpty(e.Target))
                         items.Add(e);
                 }
@@ -194,7 +198,8 @@ namespace PadDesk
                   .Append(Escape(e.IconPath)).Append('\t')
                   .Append(Escape(e.VoiceAlias)).Append('\t')
                   .Append(Escape(e.Source)).Append('\t')
-                  .Append(e.AutoGameMode ? "1" : "0")
+                  .Append(e.AutoGameMode ? "1" : "0").Append('\t')
+                  .Append(e.AutoFullscreen ? "1" : "0")
                   .AppendLine();
             }
             File.WriteAllText(storePath, sb.ToString(), new UTF8Encoding(false));
@@ -226,6 +231,13 @@ namespace PadDesk
 
         public static bool Launch(GameEntry entry, out string error)
         {
+            int ignoredPid;
+            return Launch(entry, out ignoredPid, out error);
+        }
+
+        public static bool Launch(GameEntry entry, out int processId, out string error)
+        {
+            processId = 0;
             error = null;
             if (entry == null || String.IsNullOrEmpty(entry.Target))
             {
@@ -245,7 +257,13 @@ namespace PadDesk
                     string d = Path.GetDirectoryName(entry.Target);
                     if (!String.IsNullOrEmpty(d)) info.WorkingDirectory = d;
                 }
-                Process.Start(info);
+                Process proc = Process.Start(info);
+                if (proc != null)
+                {
+                    try { processId = proc.Id; }
+                    catch { }
+                    finally { proc.Dispose(); }
+                }
                 return true;
             }
             catch (Exception ex)
@@ -300,13 +318,34 @@ namespace PadDesk
             return entry;
         }
 
-        public static List<GameEntry> DiscoverSteamGames()
+        public static string TryResolveSteamInstallDir(string appId)
         {
-            List<GameEntry> found = new List<GameEntry>();
-            HashSet<string> seenAppIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (String.IsNullOrEmpty(appId)) return null;
             string steamPath = FindSteamPath();
-            if (String.IsNullOrEmpty(steamPath) || !Directory.Exists(steamPath)) return found;
+            if (String.IsNullOrEmpty(steamPath) || !Directory.Exists(steamPath)) return null;
+            List<string> libraries = FindSteamLibraries(steamPath);
+            for (int i = 0; i < libraries.Count; i++)
+            {
+                string appsDir = Path.Combine(libraries[i], "steamapps");
+                string manifest = Path.Combine(appsDir, "appmanifest_" + appId + ".acf");
+                if (!File.Exists(manifest)) continue;
+                try
+                {
+                    string text = File.ReadAllText(manifest, Encoding.UTF8);
+                    string installDir = ExtractVdfValue(text, "installdir");
+                    if (!String.IsNullOrEmpty(installDir))
+                    {
+                        string full = Path.Combine(Path.Combine(appsDir, "common"), installDir);
+                        if (Directory.Exists(full)) return full;
+                    }
+                }
+                catch { }
+            }
+            return null;
+        }
 
+        static List<string> FindSteamLibraries(string steamPath)
+        {
             List<string> libraries = new List<string>();
             libraries.Add(steamPath);
             string vdf = Path.Combine(Path.Combine(steamPath, "steamapps"), "libraryfolders.vdf");
@@ -324,6 +363,17 @@ namespace PadDesk
                 }
                 catch { }
             }
+            return libraries;
+        }
+
+        public static List<GameEntry> DiscoverSteamGames()
+        {
+            List<GameEntry> found = new List<GameEntry>();
+            HashSet<string> seenAppIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            string steamPath = FindSteamPath();
+            if (String.IsNullOrEmpty(steamPath) || !Directory.Exists(steamPath)) return found;
+
+            List<string> libraries = FindSteamLibraries(steamPath);
 
             string iconCacheDir = Path.Combine(Path.Combine(Path.Combine(steamPath, "appcache"), "librarycache"), "");
             for (int i = 0; i < libraries.Count; i++)

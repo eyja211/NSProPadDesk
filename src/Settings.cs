@@ -25,6 +25,7 @@ namespace PadDesk
         readonly Action guide;
         readonly Action<Action<int, string, string>> startVoiceTest;
         readonly Action stopVoiceTest;
+        readonly Func<GameEntry, string> customLauncher;
 
         readonly float dpiScale;
         readonly Icon windowIcon;
@@ -110,7 +111,8 @@ namespace PadDesk
             Action guide,
             Action<Action<int, string, string>> startVoiceTest,
             Action stopVoiceTest,
-            int initialTab)
+            int initialTab,
+            Func<GameEntry, string> customLauncher = null)
         {
             this.prefs = prefs;
             this.library = library;
@@ -119,6 +121,7 @@ namespace PadDesk
             this.guide = guide;
             this.startVoiceTest = startVoiceTest;
             this.stopVoiceTest = stopVoiceTest;
+            this.customLauncher = customLauncher;
 
             SuspendLayout();
 
@@ -786,7 +789,17 @@ namespace PadDesk
             if (idx < 0 || idx >= libraryEntries.Count) return;
             GameEntry entry = libraryEntries[idx];
             string err;
-            if (!GameLibrary.Launch(entry, out err))
+            bool ok;
+            if (customLauncher != null)
+            {
+                err = customLauncher(entry);
+                ok = String.IsNullOrEmpty(err);
+            }
+            else
+            {
+                ok = GameLibrary.Launch(entry, out err);
+            }
+            if (!ok)
             {
                 MessageBox.Show(this, "启动「" + entry.Name + "」失败：\r\n" + (err ?? "未知错误"),
                     Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -794,7 +807,9 @@ namespace PadDesk
             else
             {
                 footerFeedbackLabel.ForeColor = Theme.Mint;
-                footerFeedbackLabel.Text = "✦ 正在试启动「" + entry.Name + "」";
+                footerFeedbackLabel.Text = entry.AutoFullscreen
+                    ? "✦ 正在试启动「" + entry.Name + "」（自动全屏）"
+                    : "✦ 正在试启动「" + entry.Name + "」";
             }
         }
 
@@ -999,7 +1014,7 @@ namespace PadDesk
                 Theme.DrawFourPointStar(g, iconBox.X + iconBox.Width / 2f, iconBox.Y + iconBox.Height / 2f, 9f * s, SourceAccent(entry.Source));
             }
 
-            // Right badges (Source + AutoGameMode)
+            // Right badges (Source + AutoFullscreen + AutoGameMode)
             float rightEdge = card.Right - 10f * s;
             float topRowY = card.Y + 7f * s;
             float badgeH = 18f * s;
@@ -1008,6 +1023,11 @@ namespace PadDesk
             {
                 float autoW = DrawPillBadgeRight(g, "自动回游戏", badgeFont, rightEdge, topRowY, badgeH, Theme.Mint);
                 rightEdge -= autoW + 6f * s;
+            }
+            if (entry.AutoFullscreen)
+            {
+                float fsW = DrawPillBadgeRight(g, "自动全屏", badgeFont, rightEdge, topRowY, badgeH, Theme.Violet);
+                rightEdge -= fsW + 6f * s;
             }
             string srcLabel = String.IsNullOrEmpty(entry.Source) ? "本地程序" : entry.Source;
             float srcW = DrawPillBadgeRight(g, srcLabel, badgeFont, rightEdge, topRowY, badgeH, SourceAccent(srcLabel));
@@ -2694,6 +2714,7 @@ namespace PadDesk
             readonly AnimeTextBox argsBox;
             readonly AnimeTextBox aliasBox;
             readonly AnimeSwitch autoGameSwitch;
+            readonly AnimeSwitch autoFullscreenSwitch;
 
             public GameEntry EditedEntry { get { return working; } }
 
@@ -2712,10 +2733,10 @@ namespace PadDesk
                 Font = baseFont;
                 AutoScaleDimensions = new SizeF(96F, 96F);
                 AutoScaleMode = AutoScaleMode.Dpi;
-                ClientSize = new Size(520, 412);
+                ClientSize = new Size(520, 470);
 
                 AnimeCard card = new AnimeCard("✦ 游戏信息与语音别名", Theme.Sakura, boldFont);
-                card.Bounds = new Rectangle(18, 14, 484, 330);
+                card.Bounds = new Rectangle(18, 14, 484, 388);
 
                 Label lblName = MakeLabel("游戏名称", 16, 44, 86);
                 nameBox = new AnimeTextBox("显示在手柄菜单中的游戏名称");
@@ -2755,6 +2776,12 @@ namespace PadDesk
                 autoGameSwitch.SubText = "启动该游戏后自动归还手柄给游戏，无需手动长按切换";
                 autoGameSwitch.Checked = working.AutoGameMode;
 
+                autoFullscreenSwitch = new AnimeSwitch(boldFont, smallFont);
+                autoFullscreenSwitch.Bounds = new Rectangle(16, 314, 450, 50);
+                autoFullscreenSwitch.LabelText = "启动后自动全屏";
+                autoFullscreenSwitch.SubText = "自动无边框全屏；遇到锁尺寸游戏自动按 Alt+Enter / F4 / F11 兜底";
+                autoFullscreenSwitch.Checked = working.AutoFullscreen;
+
                 card.Controls.Add(lblName);
                 card.Controls.Add(nameBox);
                 card.Controls.Add(lblTarget);
@@ -2766,23 +2793,24 @@ namespace PadDesk
                 card.Controls.Add(aliasBox);
                 card.Controls.Add(lblAliasHint);
                 card.Controls.Add(autoGameSwitch);
+                card.Controls.Add(autoFullscreenSwitch);
 
                 Label srcNote = new Label();
                 srcNote.Text = "来源：" + (String.IsNullOrEmpty(working.Source) ? "本地程序" : working.Source);
                 srcNote.Font = badgeFont;
                 srcNote.ForeColor = SourceAccent(working.Source);
-                srcNote.Bounds = new Rectangle(20, 364, 200, 24);
+                srcNote.Bounds = new Rectangle(20, 422, 200, 24);
                 srcNote.TextAlign = ContentAlignment.MiddleLeft;
 
                 AnimeButton cancelBtn = new AnimeButton(AnimeButtonStyle.Secondary, boldFont);
                 cancelBtn.Text = "取消";
                 cancelBtn.DialogResult = DialogResult.Cancel;
-                cancelBtn.Bounds = new Rectangle(296, 358, 86, 36);
+                cancelBtn.Bounds = new Rectangle(296, 416, 86, 36);
                 cancelBtn.Click += delegate { DialogResult = DialogResult.Cancel; Close(); };
 
                 AnimeButton okBtn = new AnimeButton(AnimeButtonStyle.Primary, boldFont);
                 okBtn.Text = "✦ 确认保存";
-                okBtn.Bounds = new Rectangle(390, 358, 112, 36);
+                okBtn.Bounds = new Rectangle(390, 416, 112, 36);
                 okBtn.Click += delegate { CommitAndClose(); };
 
                 Controls.Add(card);
@@ -2846,6 +2874,7 @@ namespace PadDesk
                 working.Arguments = (argsBox.Text ?? "").Trim();
                 working.VoiceAlias = (aliasBox.Text ?? "").Trim();
                 working.AutoGameMode = autoGameSwitch.Checked;
+                working.AutoFullscreen = autoFullscreenSwitch.Checked;
                 DialogResult = DialogResult.OK;
                 Close();
             }
