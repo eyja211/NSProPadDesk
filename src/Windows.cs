@@ -19,6 +19,7 @@ namespace PadDesk
         }
         [StructLayout(LayoutKind.Sequential)] struct Input { public uint type; public Payload value; }
         [DllImport("user32", SetLastError = true)] static extern uint SendInput(uint count, Input[] inputs, int size);
+        [DllImport("user32")] static extern uint MapVirtualKey(uint uCode, uint uMapType);
         readonly HashSet<ushort> keys = new HashSet<ushort>();
         bool left, right, cleanup;
         readonly Action error;
@@ -34,7 +35,8 @@ namespace PadDesk
             bool extended = vk == 0x5b || vk == 0x21 || vk == 0x22 ||
                             (vk >= 0x25 && vk <= 0x28) ||
                             (vk >= 0xad && vk <= 0xb3);
-            return new Input { type = 1, value = new Payload { key = new Keyboard { vk = vk, flags = (up ? 2u : 0u) | (extended ? 1u : 0u) } } };
+            ushort scan = (ushort)MapVirtualKey(vk, 0);
+            return new Input { type = 1, value = new Payload { key = new Keyboard { vk = vk, scan = scan, flags = (up ? 2u : 0u) | (extended ? 1u : 0u) } } };
         }
 
         static Input U(char ch, bool up)
@@ -89,6 +91,8 @@ namespace PadDesk
         public void Wheel(int n) { if (!cleanup) Write(M(0x800, 0, 0, n * 120)); }
         public void DoubleClick() { if (!cleanup && !left && !right) Write(M(2), M(4), M(2), M(4)); }
         public void Key(ushort key) { if (!cleanup) Write(K(key, false), K(key, true)); }
+        public void KeyDown(ushort key) { if (!cleanup) Write(K(key, false)); }
+        public void KeyUp(ushort key) { if (!cleanup) Write(K(key, true)); }
 
         public void Shortcut(ushort modifier, ushort key)
         {

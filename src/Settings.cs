@@ -2779,7 +2779,7 @@ namespace PadDesk
                 autoFullscreenSwitch = new AnimeSwitch(boldFont, smallFont);
                 autoFullscreenSwitch.Bounds = new Rectangle(16, 314, 450, 50);
                 autoFullscreenSwitch.LabelText = "启动后自动全屏";
-                autoFullscreenSwitch.SubText = "自动无边框全屏；遇到锁尺寸游戏自动按 Alt+Enter / F4 / F11 兜底";
+                autoFullscreenSwitch.SubText = "自动识别引擎优先原生全屏（F4 / Alt+Enter / F11），无热键游戏再转真无边框";
                 autoFullscreenSwitch.Checked = working.AutoFullscreen;
 
                 card.Controls.Add(lblName);

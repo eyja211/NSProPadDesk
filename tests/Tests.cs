@@ -378,11 +378,13 @@ namespace PadDesk
 
         sealed class LockedF4GameForm : Form
         {
+            readonly Stopwatch bootClock = Stopwatch.StartNew();
+            readonly int ignoreBeforeMs;
             bool isFs;
-            public bool ReceivedF11;
-            public LockedF4GameForm()
+            public LockedF4GameForm(int ignoreBeforeMs)
             {
-                Text = "Locked F4 Test Game";
+                this.ignoreBeforeMs = ignoreBeforeMs;
+                Text = ignoreBeforeMs > 0 ? "Slow-Boot NW.js F4 Test Game" : "Locked F4 Test Game";
                 StartPosition = FormStartPosition.CenterScreen;
                 FormBorderStyle = FormBorderStyle.FixedSingle;
                 MaximizeBox = false;
@@ -394,16 +396,12 @@ namespace PadDesk
             protected override void OnKeyDown(KeyEventArgs e)
             {
                 base.OnKeyDown(e);
-                if (e.KeyCode == Keys.F4 && !isFs)
+                if (e.KeyCode == Keys.F4 && !isFs && bootClock.ElapsedMilliseconds >= ignoreBeforeMs)
                 {
                     isFs = true;
                     MaximumSize = Size.Empty;
                     FormBorderStyle = FormBorderStyle.None;
                     Bounds = Screen.FromControl(this).Bounds;
-                }
-                else if (e.KeyCode == Keys.F11)
-                {
-                    ReceivedF11 = true;
                 }
             }
         }
@@ -413,7 +411,9 @@ namespace PadDesk
             Application.EnableVisualStyles();
             Form form;
             if (mode == "locked-f4")
-                form = new LockedF4GameForm();
+                form = new LockedF4GameForm(0);
+            else if (mode == "slow-nw-f4")
+                form = new LockedF4GameForm(2200);
             else
                 form = new Form
                 {
@@ -424,7 +424,7 @@ namespace PadDesk
                     BackColor = Color.FromArgb(24, 42, 64)
                 };
             using (form)
-            using (var timeout = new System.Windows.Forms.Timer { Interval = 10000 })
+            using (var timeout = new System.Windows.Forms.Timer { Interval = 12000 })
             {
                 timeout.Tick += delegate { form.Close(); };
                 timeout.Start();
@@ -452,15 +452,17 @@ namespace PadDesk
             var input = new InputWriter(delegate { });
             using (var enforcer = new FullscreenEnforcer(input))
             {
-                // Case 1: Resizable windowed game (no fullscreen hotkey at all) -> Stage 1 Borderless Fullscreen
-                RunSingleFullscreenCase(enforcer, "resizable", "Stage 1 universal borderless fullscreen");
-                // Case 2: Fixed-size locked game that ONLY reacts to F4 -> Stage 2 verified hotkey cascade
-                RunSingleFullscreenCase(enforcer, "locked-f4", "Stage 2 locked-window F4 fallback fullscreen");
+                // Case 1: Resizable windowed game with NO fullscreen hotkey -> true WS_POPUP borderless fullscreen
+                RunSingleFullscreenCase(enforcer, "resizable", "Case 1 hotkey-less game -> true WS_POPUP borderless fullscreen", 7500);
+                // Case 2: Locked-size game that only goes fullscreen on F4
+                RunSingleFullscreenCase(enforcer, "locked-f4", "Case 2 locked-size F4 game -> native F4 true fullscreen", 6500);
+                // Case 3: Slow-booting RPG Maker NW.js-like game that ignores F4 for 2.2s while loading JS
+                RunSingleFullscreenCase(enforcer, "slow-nw-f4", "Case 3 slow-boot NW.js F4 game -> delayed native F4 true fullscreen", 8500);
             }
             if (prev != IntPtr.Zero) SetForegroundWindow(prev);
         }
 
-        static void RunSingleFullscreenCase(FullscreenEnforcer enforcer, string mode, string label)
+        static void RunSingleFullscreenCase(FullscreenEnforcer enforcer, string mode, string label, int timeoutMs)
         {
             var fakeEntry = new GameEntry { Name = label, Target = Application.ExecutablePath, AutoFullscreen = true };
             var ctx = enforcer.CaptureContext(fakeEntry, Screen.PrimaryScreen);
@@ -476,7 +478,7 @@ namespace PadDesk
                     bool becameFs = false;
                     IntPtr tracked = IntPtr.Zero;
                     var sw = Stopwatch.StartNew();
-                    while (sw.ElapsedMilliseconds < 6500)
+                    while (sw.ElapsedMilliseconds < timeoutMs)
                     {
                         PumpFor(50);
                         if (enforcer.TrackedWindow != IntPtr.Zero) tracked = enforcer.TrackedWindow;
